@@ -85,3 +85,9 @@ async def test_calendar_create_update_delete(hass, hass_storage, freezer):
         await entity.async_delete_event(THOR["care"][0]["id"])
     await entity.async_delete_event(appt["id"])
     assert data.pets[0]["appointments"] == []
+
+
+async def test_food_unit_defaults_for_old_pets(hass, hass_storage, freezer):
+    old = thor(food_stock=500)  # stored before v0.4: no food_unit key
+    await setup(hass, hass_storage, freezer, [old])
+    assert hass.states.get("sensor.thor_food_left").attributes["unit_of_measurement"] == "g"

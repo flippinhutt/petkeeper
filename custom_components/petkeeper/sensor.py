@@ -186,7 +186,7 @@ class FoodLeftSensor(PetEntity, SensorEntity):
 
     @property
     def native_unit_of_measurement(self) -> str | None:
-        return self.pet.get("food_unit") or None
+        return self.pet.get("food_unit", "g") or None  # pets saved before v0.4 have no unit
 
 
 class FoodDaysLeftSensor(PetEntity, SensorEntity):

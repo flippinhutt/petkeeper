@@ -25,6 +25,7 @@ and build automations around it.
 - Full weight history (add back-dated entries)
 - Shown in kg or lb based on your Home Assistant unit system
 - Optional weight graph on the card
+- 30-day weight trend, and an optional goal range (**Weight out of range** turns on outside it)
 
 ### Care items
 One flexible list per pet. Each item has a name, a category (**vaccine, grooming, med, custom**),
@@ -44,16 +45,24 @@ Each item is **on time**, **due soon** (within 7 days by default) or **overdue**
 
 ### Medication doses
 - Give care items a dose (e.g. "25 mg", "1 chew")
-- Every **Mark done** records the date and dose given; the last doses show when you mark it done
+- Every **Mark done** records the date, dose and who did it; the last entries show when you mark it done
 
 ### Feeding schedule
 - Meal times per pet (e.g. 07:00 and 18:00)
-- **Meal missed** turns on 60 minutes after a meal time if nobody pressed **Feed**
+- **Meal missed** turns on after a meal time if nobody pressed **Feed** (60 minutes by default, set per pet)
 - Optional auto-feed: PetKeeper presses the pet's feeder button/switch/script at each meal time
+- Records who fed the pet (your Home Assistant user name, or "Auto-feed")
+
+### Food stock
+- Track how much food is left (any unit: g, cups, cans) and a portion per meal
+- Each Feed takes the nearest meal's portion; sensors show food left and **days left**, so you can
+  automate a "buy food" reminder; `petkeeper.add_food` refills
 
 ### Vet contacts & appointments
 - Vet contacts (name, phone, address, notes) shared between pets; tap the phone number to call
 - Appointments per pet, shown on the card and in the **PetKeeper calendar** together with care due dates
+- Add, move or delete appointments from Home Assistant's **Calendar** too — start the title with the
+  pet's name, e.g. `Zoe: Dental` (care due dates there are read-only)
 
 ### Location
 - Link any existing tracker or room sensor (e.g. a GPS collar `device_tracker`, a Bermuda BLE area
@@ -161,7 +170,9 @@ Each pet becomes a device. Example for a pet named Thor with a care item "NexGar
 | `sensor.thor_next_meal` | Next meal time (only with meal times) |
 | `binary_sensor.thor_meal_missed` | On when a meal was missed (only with meal times) |
 | `sensor.thor_location` | State of the linked tracker (only when linked) |
-| `calendar.petkeeper` | All pets' vet appointments and care due dates |
+| `calendar.petkeeper` | All pets' vet appointments and care due dates (appointments editable) |
+| `sensor.thor_food_left` / `sensor.thor_food_days_left` | Food stock and days it lasts (only when tracked) |
+| `binary_sensor.thor_weight_out_of_range` | On when weight is outside the goal (only with a goal) |
 
 Entities appear and disappear as you add or remove pets and care items — no restart.
 
@@ -170,7 +181,8 @@ Entities appear and disappear as you add or remove pets and care items — no re
 | Action | Fields |
 |---|---|
 | `petkeeper.mark_done` | `entity_id` (one or more `_due` sensors) **or** `pet` + `care_item`; optional `date` (default today), optional `dose` (default the item's dose) |
-| `petkeeper.feed` | `pet`; presses the feeder if set and records last fed |
+| `petkeeper.feed` | `pet`; presses the feeder if set, records last fed and who, takes the meal portion from stock |
+| `petkeeper.add_food` | `pet`, `amount` (in the pet's food unit; negative to remove) |
 | `petkeeper.log_weight` | `pet`, `weight`, optional `unit` (`kg`/`lb`, default your unit system), optional `date` |
 
 ## Care reminders blueprint
@@ -239,8 +251,8 @@ CI runs pytest, `hassfest`, the HACS validation action and a card syntax check o
 
 ## Roadmap (not in v1)
 
-- Edit appointments from the HA calendar
-- Food inventory
+- Recurring appointments
+- Multiple people: per-user reminders
 
 ## License
 

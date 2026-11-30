@@ -69,9 +69,19 @@
     const fut = times.map((t) => at(t)).filter((d) => d > now);
     const fed = pet.last_fed ? new Date(pet.last_fed) : null;
     const cur = past.at(-1);
-    const meal_missed = !!cur && now - cur >= 3600e3 && (!fed || fed < new Date(cur - 3600e3));
+    const grace = (pet.meal_grace_min || 60) * 60e3;
+    const meal_missed = !!cur && now - cur >= grace && (!fed || fed < new Date(cur - grace));
+    const w = pet.weights || [];
+    const cutoff = daysAgo(30);
+    const base = w.slice(0, -1).filter((x) => x.date <= cutoff).at(-1) || w[0];
+    const weight_trend = w.length > 1 ? Math.round((w.at(-1).value - base.value) * 100) / 100 : null;
+    const wv = w.at(-1)?.value;
+    const weight_status = wv == null || (pet.weight_min == null && pet.weight_max == null) ? null
+      : pet.weight_min != null && wv < pet.weight_min ? "low" : pet.weight_max != null && wv > pet.weight_max ? "high" : "ok";
+    const daily = (pet.meals || []).reduce((a, m) => a + (m.portion || 0), 0);
+    const food_days_left = pet.food_stock != null && daily > 0 ? Math.round((pet.food_stock / daily) * 10) / 10 : null;
     const next_meal = times.length ? (fut[0] || at(times[0], 1)).toISOString() : null;
-    return { ...pet, care, age, birthday, meal_missed, next_meal, status: top?.status || "ok", progress: top?.progress || 0, days_left: top ? top.days_left : null,
+    return { ...pet, care, age, birthday, meal_missed, next_meal, weight_trend, weight_status, food_days_left, status: top?.status || "ok", progress: top?.progress || 0, days_left: top ? top.days_left : null,
       attention: shown.filter((c) => c.status !== "ok").map((c) => ({ name: c.name, status: c.status })) };
   }
 
@@ -84,12 +94,13 @@
       dob: daysAgo(365 * 4), adoption_date: null, microchip: "985112003456789", notes: "Allergic to chicken.", accent_color: null,
       photo: "thor.jpg", photo_entity: "image.thor_photo",
       weights: [{ date: daysAgo(120), value: 30.2 }, { date: daysAgo(60), value: 31.0 }, { date: daysAgo(5), value: 30.6 }],
-      care: [item("Nexgard", "med", daysAgo(26), 1, "months", { dose: "1 chew (68 mg)", history: [{ date: daysAgo(56), dose: "1 chew" }, { date: daysAgo(26), dose: "1 chew (68 mg)" }] }),
+      care: [item("Nexgard", "med", daysAgo(26), 1, "months", { dose: "1 chew (68 mg)", history: [{ date: daysAgo(56), dose: "1 chew", by: "Ryan" }, { date: daysAgo(26), dose: "1 chew (68 mg)", by: "Ryan" }] }),
              item("Nail Trim", "grooming", daysAgo(10), 4, "weeks"),
              item("Rabies", "vaccine", daysAgo(400), 1, "years"), item("Bath", "grooming", null, 4, "weeks", { show_on_card: false })],
       linked_rows: [{ label: "Water", entity_id: "sensor.fountain_level" }, { label: "Missing", entity_id: "sensor.gone" }],
       feed_enabled: true, feeder_entity: "button.feeder", last_fed: new Date(Date.now() - 20 * 3600e3).toISOString(),
-      meals: [{ id: "m1", time: "00:00" }, { id: "m2", time: "23:59" }], auto_feed: false, vet_id: "vet000000001",
+      meals: [{ id: "m1", time: "00:00", portion: 200 }, { id: "m2", time: "23:59", portion: 250 }], auto_feed: false, vet_id: "vet000000001",
+      meal_grace_min: 60, food_stock: 1100, food_unit: "g", weight_min: 28, weight_max: 30.5, last_fed_by: "Ryan",
       appointments: [{ id: "a1", when: `${daysAgo(-5)}T09:30`, reason: "Annual checkup <b>", notes: "Bring stool sample" }],
       location_entity: "sensor.thor_room" },
     { id: "luna00000001", name: "Luna", species: "Cat", breed: "Tabby", color: "", sex: "female", fixed: true, dob: daysAgo(365 * 2 + 30),
@@ -177,7 +188,12 @@
         c.last_done = data.date;
         c.history = [...(c.history || []), { date: data.date, dose: data.dose ?? c.dose ?? "" }];
       }
-      if (service === "feed") p.last_fed = new Date().toISOString();
+      if (service === "feed") {
+        p.last_fed = new Date().toISOString();
+        p.last_fed_by = "Ryan";
+        const portion = (p.meals || [])[0]?.portion;
+        if (p.food_stock != null && portion) p.food_stock = Math.max(0, p.food_stock - portion);
+      }
       push();
     },
   };

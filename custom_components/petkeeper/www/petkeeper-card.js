@@ -12,8 +12,12 @@
   const CATEGORIES = ["vaccine", "grooming", "med", "custom"];
   const UNITS = ["days", "weeks", "months", "years"];
   const LB_PER_KG = 2.2046226218;
-  const COMPUTED = ["status", "progress", "days_left", "attention", "age", "birthday", "photo_entity", "next_meal", "meal_missed"];
-  const PET_DEFAULTS = { meals: [], auto_feed: false, vet_id: null, appointments: [], location_entity: null };
+  const COMPUTED = ["status", "progress", "days_left", "attention", "age", "birthday", "photo_entity", "next_meal", "meal_missed", "weight_trend", "weight_status", "food_days_left"];
+  const PET_DEFAULTS = {
+    meals: [], auto_feed: false, vet_id: null, appointments: [], location_entity: null,
+    meal_grace_min: 60, food_stock: null, food_unit: "g", weight_min: null, weight_max: null,
+  };
+  const FOOD_LOW_DAYS = 3;
 
   const esc = (v) =>
     String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -349,7 +353,12 @@
 
     _chips(pet, max) {
       const colors = this._colors();
-      const all = [...(pet.meal_missed ? [{ name: "Meal missed", status: "overdue" }] : []), ...pet.attention];
+      const all = [
+        ...(pet.meal_missed ? [{ name: "Meal missed", status: "overdue" }] : []),
+        ...(pet.food_days_left != null && pet.food_days_left < FOOD_LOW_DAYS ? [{ name: "Food low", status: "due_soon" }] : []),
+        ...(["low", "high"].includes(pet.weight_status) ? [{ name: `Weight ${pet.weight_status}`, status: "due_soon" }] : []),
+        ...pet.attention,
+      ];
       const items = all.slice(0, max);
       const more = all.length - items.length;
       return `<div class="chips">${items
@@ -421,8 +430,12 @@
       const latest = pet.weights.at(-1);
       const stats = [
         [pet.age == null ? "—" : `${pet.age.toFixed(1)}`, "Age (yrs)"],
-        [this._weight(latest?.value), "Weight"],
-        [ago(pet.last_fed), "Last fed"],
+        [
+          `${this._weight(latest?.value)}${pet.weight_trend ? ` ${pet.weight_trend > 0 ? "▲" : "▼"}${(Math.abs(pet.weight_trend) * (this._lb ? LB_PER_KG : 1)).toFixed(1)}` : ""}`,
+          { low: "Weight · below goal", high: "Weight · above goal" }[pet.weight_status] || "Weight (30d)",
+        ],
+        [ago(pet.last_fed), pet.last_fed_by ? `Last fed · ${pet.last_fed_by}` : "Last fed"],
+        ...(pet.food_stock != null ? [[pet.food_days_left != null ? `${pet.food_days_left} d` : `${pet.food_stock} ${pet.food_unit || ""}`, `Food left · ${pet.food_stock} ${pet.food_unit || ""}`]] : []),
         ...(pet.next_meal ? [[this._time(pet.next_meal), pet.meal_missed ? "Meal missed!" : "Next meal"]] : []),
       ];
       const graph = this._config.show_weight_graph && pet.weights.length > 1 ? this._graph(pet) : "";
@@ -484,7 +497,9 @@
     _graph(pet) {
       const pts = pet.weights.map((w) => [new Date(`${w.date}T00:00:00`).getTime(), this._lb ? w.value * LB_PER_KG : w.value]);
       const xs = pts.map((p) => p[0]);
-      const ys = pts.map((p) => p[1]);
+      const conv = (kg) => (kg == null ? null : this._lb ? kg * LB_PER_KG : kg);
+      const goals = [conv(pet.weight_min), conv(pet.weight_max)].filter((g) => g != null);
+      const ys = [...pts.map((p) => p[1]), ...goals];
       const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
       const W = 300, H = 90, P = 12;
       const sx = (x) => P + ((x - x0) / (x1 - x0 || 1)) * (W - 2 * P);
@@ -492,6 +507,7 @@
       const line = pts.map(([x, y]) => `${sx(x).toFixed(1)},${sy(y).toFixed(1)}`).join(" ");
       const color = esc(accent(pet));
       return `<svg class="graph" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Weight history">
+        ${goals.map((g) => `<line x1="${P}" x2="${W - P}" y1="${sy(g).toFixed(1)}" y2="${sy(g).toFixed(1)}" stroke="var(--secondary-text-color)" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>`).join("")}
         <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/>
         ${pts.map(([x, y]) => `<circle cx="${sx(x).toFixed(1)}" cy="${sy(y).toFixed(1)}" r="2.5" fill="${color}"/>`).join("")}
         <text x="2" y="10">${y1.toFixed(1)}</text><text x="2" y="${H - 2}">${y0.toFixed(1)}</text>
@@ -509,7 +525,7 @@
         <label for="mark-dose">Dose (optional)</label>
         <input id="mark-dose" value="${esc(item.dose || "")}" maxlength="50">
         ${(item.history || []).length ? `<h4>History</h4>${[...item.history].reverse().slice(0, 5)
-          .map((h) => `<div class="hist">${esc(fmtDate(h.date, this._hass.locale?.language))}${h.dose ? ` · ${esc(h.dose)}` : ""}</div>`).join("")}` : ""}
+          .map((h) => `<div class="hist">${esc(fmtDate(h.date, this._hass.locale?.language))}${h.dose ? ` · ${esc(h.dose)}` : ""}${h.by ? ` · ${esc(h.by)}` : ""}</div>`).join("")}` : ""}
         <div class="actions">
           <button class="btn" data-action="back">Cancel</button>
           <button class="btn primary" data-action="mark-confirm">Mark done</button>
@@ -684,6 +700,12 @@
           <div><label for="w-val">Weight (${unit})</label><input id="w-val" type="number" step="0.01" min="0.01" inputmode="decimal"></div>
           <div><button class="btn primary" data-action="weight-add" style="width:100%">Add</button></div>
         </div>
+        <h4>Goal (optional)</h4>
+        <div class="two">
+          <div><label for="g-min">Minimum (${unit})</label><input id="g-min" type="number" step="0.1" min="0" inputmode="decimal" data-goal="weight_min" value="${d.weight_min == null ? "" : (this._lb ? d.weight_min * LB_PER_KG : d.weight_min).toFixed(1)}"></div>
+          <div><label for="g-max">Maximum (${unit})</label><input id="g-max" type="number" step="0.1" min="0" inputmode="decimal" data-goal="weight_max" value="${d.weight_max == null ? "" : (this._lb ? d.weight_max * LB_PER_KG : d.weight_max).toFixed(1)}"></div>
+        </div>
+        <div class="sub">Outside this range, "Weight out of range" turns on.</div>
         <h4>History</h4>${rows || `<div class="empty">No weights yet.</div>`}`;
     }
 
@@ -716,12 +738,20 @@
           .map(
             (m, i) => `<div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
               <input type="time" aria-label="Meal time" data-meal="${i}" value="${esc(m.time || "")}">
+              <input type="number" min="0" step="any" inputmode="decimal" aria-label="Portion" placeholder="Portion (${esc(d.food_unit || "g")})" data-portion="${i}" value="${esc(m.portion ?? "")}">
               <button class="icon-btn" data-action="meal-del" data-idx="${i}" title="Remove"><ha-icon icon="mdi:delete-outline"></ha-icon></button></div>`
           )
           .join("")}
         <button class="btn" data-action="meal-add"><ha-icon icon="mdi:plus"></ha-icon> Add meal time</button>
         <label class="check"><input type="checkbox" data-f="auto_feed" ${d.auto_feed ? "checked" : ""} ${d.feeder_entity ? "" : "disabled"}> Press the feeder automatically at meal times</label>
-        <div class="sub">"Meal missed" turns on 60 minutes after a meal time if nobody pressed Feed.</div>`;
+        ${this._field("Meal missed after (minutes)", "meal_grace_min", d.meal_grace_min ?? 60, "number", 'min="5" max="720" step="5"')}
+        <div class="sub">"Meal missed" turns on this long after a meal time if nobody pressed Feed.</div>
+        <h4>Food stock (optional)</h4>
+        <div class="two">
+          <div>${this._field("Food left", "food_stock", d.food_stock ?? "", "number", 'min="0" step="any" inputmode="decimal" placeholder="Not tracked"')}</div>
+          <div>${this._field("Unit", "food_unit", d.food_unit || "g", "text", 'maxlength="20" placeholder="g, cups, cans"')}</div>
+        </div>
+        <div class="sub">Each Feed takes the nearest meal's portion from the stock. Set it again when you buy food.</div>`;
     }
 
     _onInput(e) {
@@ -739,7 +769,9 @@
           .catch(() => this._toast("Could not read that image"));
       } else if (t.dataset.f) {
         const key = t.dataset.f;
-        d[key] = ["dob", "adoption_date", "feeder_entity", "location_entity"].includes(key) ? val || null : val;
+        if (key === "food_stock") d[key] = val === "" ? null : parseFloat(val);
+        else if (key === "meal_grace_min") d[key] = parseInt(val, 10) || 60;
+        else d[key] = ["dob", "adoption_date", "feeder_entity", "location_entity"].includes(key) ? val || null : val;
         if (key === "feeder_entity" && e.type === "change") this._renderDialog(true); // enables auto-feed
         if (key === "species" && v.isNew && !v.careTouched && e.type === "change") {
           d.care = structuredClone(this._data.default_care[val] || this._data.default_care.Other);
@@ -767,6 +799,11 @@
         d.appointments[+t.dataset.appt][t.dataset.af] = val;
       } else if (t.dataset.meal) {
         d.meals[+t.dataset.meal].time = val;
+      } else if (t.dataset.portion) {
+        d.meals[+t.dataset.portion].portion = val === "" ? null : parseFloat(val);
+      } else if (t.dataset.goal) {
+        const n = parseFloat(val);
+        d[t.dataset.goal] = Number.isFinite(n) ? Math.round((this._lb ? n / LB_PER_KG : n) * 1000) / 1000 : null;
       } else if (t.dataset.row) {
         d.linked_rows[+t.dataset.row][t.dataset.rf] = val.trim();
       }
