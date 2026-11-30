@@ -96,7 +96,8 @@ The dashboard card is registered automatically — no dashboard resource to add.
 
 ## Adding the card
 
-Edit a dashboard → **Add card** → search **PetKeeper**. Or in YAML:
+Edit a dashboard → **Add card** → **By card** tab → search **PetKeeper**. (The **By entity** tab
+won't list it until you have pets.) Or in YAML:
 
 ```yaml
 type: custom:petkeeper-card
