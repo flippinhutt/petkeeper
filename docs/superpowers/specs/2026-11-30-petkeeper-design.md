@@ -37,7 +37,7 @@ custom_components/petkeeper/
   translations/en.json
   brand/icon.png
   www/petkeeper-card.js   single-file vanilla web component, no build step
-hacs.json            {"name": "PetKeeper", "homeassistant": "2026.1.0"}
+hacs.json            {"name": "PetKeeper", "homeassistant": "2026.3.0"}
 README.md
 tests/
 ```
@@ -175,3 +175,19 @@ Defaults: green / amber / red. Everything else follows the HA theme.
   (manifest `version` must equal tag).
 - Install: Settings → Marketplace → Add from link → repo URL → Install → restart if prompted →
   Settings → Devices & services → Add integration → PetKeeper.
+
+## 11. Implementation deviations (2026-11-30)
+
+Simplifications made while building v1; they replace the matching parts above.
+
+- Minimum Home Assistant is **2026.3** (needed for the local brand icon).
+- Photos are resized **in the card** (canvas → 512 px JPEG) before upload. The server checks
+  JPEG/PNG/WebP magic bytes and a 2 MB cap. No Pillow dependency.
+- The "due soon" window is set in the integration **Options** (Settings → Devices & services →
+  PetKeeper → Configure), not a websocket settings command. `petkeeper/get` and
+  `petkeeper/settings/save` are dropped; `petkeeper/subscribe` sends everything.
+- No `coordinator.py` or dataclasses: `store.py` (`PetData`) keeps pets as plain dicts plus
+  change listeners; `models.py` holds pure functions and voluptuous schemas.
+- The card's `attention` list is `{name, status}` items.
+- The weight graph lives in the detail popup.
+- Missing photo: the card shows the species icon; the image entity has no image.

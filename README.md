@@ -61,7 +61,7 @@ Each item is **on time**, **due soon** (within 7 days by default) or **overdue**
 
 ## Requirements
 
-- Home Assistant **2026.1** or newer
+- Home Assistant **2026.3** or newer
 - Admin user to install and to edit pets
 
 ## Installation
@@ -106,6 +106,7 @@ type: custom:petkeeper-card
 
 | Option | Default | Description |
 |---|---|---|
+| `title` | `Pets` | Card title |
 | `pets` | all | List of pet names to show |
 | `species_order` | `[Dog, Cat]` then others A–Z | Order of type groups |
 | `show_weight_graph` | `false` | Show weight graph in the pet details |
@@ -136,8 +137,8 @@ Each pet becomes a device. Example for a pet named Thor with a care item "NexGar
 | `sensor.thor_weight` | Latest weight |
 | `sensor.thor_last_fed` | Last fed timestamp |
 | `image.thor_photo` | Photo |
-| `sensor.thor_nextgard_due` | Next due date (attributes: last done, interval, category, status) |
-| `binary_sensor.thor_nextgard_overdue` | On when overdue |
+| `sensor.thor_nexgard_due` | Next due date (attributes: last done, interval, category, status) |
+| `binary_sensor.thor_nexgard_overdue` | On when overdue |
 
 Entities appear and disappear as you add or remove pets and care items — no restart.
 
@@ -145,9 +146,9 @@ Entities appear and disappear as you add or remove pets and care items — no re
 
 | Action | Fields |
 |---|---|
-| `petkeeper.mark_done` | `entity_id` (a `_due` sensor), optional `date` (default today) |
+| `petkeeper.mark_done` | `entity_id` (one or more `_due` sensors) **or** `pet` + `care_item`; optional `date` (default today) |
 | `petkeeper.feed` | `pet` |
-| `petkeeper.log_weight` | `pet`, `weight`, optional `date` |
+| `petkeeper.log_weight` | `pet`, `weight`, optional `unit` (`kg`/`lb`, default your unit system), optional `date` |
 
 ## Automation examples
 
@@ -158,7 +159,7 @@ alias: Pet care overdue
 triggers:
   - trigger: state
     entity_id:
-      - binary_sensor.thor_nextgard_overdue
+      - binary_sensor.thor_nexgard_overdue
       - binary_sensor.thor_nail_trim_overdue
     to: "on"
 actions:
@@ -173,11 +174,11 @@ Mark NexGard done from an NFC tag on the treat jar:
 alias: NexGard given
 triggers:
   - trigger: tag
-    tag_id: nextgard-jar
+    tag_id: nexgard-jar
 actions:
   - action: petkeeper.mark_done
     target:
-      entity_id: sensor.thor_nextgard_due
+      entity_id: sensor.thor_nexgard_due
 ```
 
 ---
@@ -191,15 +192,19 @@ actions:
 
 ## Development
 
+Tests run in Docker (Home Assistant does not run on Windows):
+
 ```bash
-python -m venv .venv && . .venv/bin/activate
-pip install pytest-homeassistant-custom-component
-pytest
+sh dev/test.sh            # all tests
+sh dev/test.sh -k models  # pytest args pass through
 ```
 
-Card preview without Home Assistant: open `dev/card-demo.html` in a browser (mocked data).
+On Linux/macOS you can also use a venv: `pip install -r requirements_test.txt && pytest`.
 
-CI runs pytest, `hassfest` and the HACS validation action on every push.
+Card preview without Home Assistant: run `python -m http.server` in the repo root and open
+`http://localhost:8000/dev/card-demo.html` (mocked data; add `?lb` for pounds, `?user` for a non-admin view).
+
+CI runs pytest, `hassfest`, the HACS validation action and a card syntax check on every push.
 
 ## Roadmap (not in v1)
 
