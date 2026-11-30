@@ -3,7 +3,7 @@
   "name": "PetKeeper",
   "codeowners": ["@flippinhutt"],
   "config_flow": true,
-  "dependencies": ["http", "image"],
+  "dependencies": ["http", "image", "websocket_api"],
   "after_dependencies": ["frontend"],
   "documentation": "https://github.com/flippinhutt/petkeeper",
   "integration_type": "service",

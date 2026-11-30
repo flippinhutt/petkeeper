@@ -38,10 +38,11 @@ def thor(**changes) -> dict:
     return {**copy.deepcopy(THOR), **changes}
 
 
-async def setup(hass, hass_storage, freezer, pets=None):
+async def setup(hass, hass_storage, freezer, pets=None, freeze=True):
     """Freeze to 2026-11-20 12:00 Pacific and set up PetKeeper with Thor."""
     await hass.config.async_set_time_zone("America/Los_Angeles")
-    freezer.move_to("2026-11-20 20:00:00+00:00")
+    if freeze:  # off for websocket tests: auth tokens must not be issued in the future
+        freezer.move_to("2026-11-20 20:00:00+00:00")
     hass_storage[STORAGE_KEY] = {
         "version": 1,
         "minor_version": 1,
