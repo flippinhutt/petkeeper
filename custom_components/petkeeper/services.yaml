@@ -56,3 +56,20 @@ log_weight:
     date:
       selector:
         date:
+
+add_food:
+  fields:
+    pet:
+      required: true
+      example: Thor
+      selector:
+        text:
+    amount:
+      required: true
+      example: 5000
+      selector:
+        number:
+          min: -100000
+          max: 100000
+          step: any
+          mode: box

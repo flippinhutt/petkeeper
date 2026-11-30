@@ -60,6 +60,6 @@ async def test_mark_done_logs_dose_history(hass, hass_storage, freezer):
     await call(hass, "mark_done", {"pet": "Thor", "care_item": "Nexgard"})
     await call(hass, "mark_done", {"pet": "Thor", "care_item": "Nexgard", "date": "2026-11-21", "dose": "half chew"})
     assert data.pets[0]["care"][0]["history"] == [
-        {"date": "2026-11-20", "dose": "1 chew"},
-        {"date": "2026-11-21", "dose": "half chew"},
+        {"date": "2026-11-20", "dose": "1 chew", "by": ""},
+        {"date": "2026-11-21", "dose": "half chew", "by": ""},
     ]

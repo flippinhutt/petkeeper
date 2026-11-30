@@ -5,14 +5,14 @@ from __future__ import annotations
 import voluptuous as vol
 
 from homeassistant.const import ATTR_ENTITY_ID, UnitOfMass
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import Context, HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import MassConverter
 
 from .const import DOMAIN
-from .models import MAX_HISTORY
+from .models import MAX_HISTORY, nearest_meal
 from .store import PetData, loaded_data
 
 MARK_DONE_SCHEMA = vol.Schema(
@@ -25,6 +25,12 @@ MARK_DONE_SCHEMA = vol.Schema(
     }
 )
 FEED_SCHEMA = vol.Schema({vol.Required("pet"): cv.string})
+ADD_FOOD_SCHEMA = vol.Schema(
+    {
+        vol.Required("pet"): cv.string,
+        vol.Required("amount"): vol.All(vol.Coerce(float), vol.Range(min=-100000, max=100000)),
+    }
+)
 LOG_WEIGHT_SCHEMA = vol.Schema(
     {
         vol.Required("pet"): cv.string,
@@ -35,8 +41,15 @@ LOG_WEIGHT_SCHEMA = vol.Schema(
 )
 
 
-async def async_feed(hass: HomeAssistant, store: PetData, pet: dict) -> None:
-    """Press the pet's feeder (if any) and record last_fed."""
+async def async_user_name(hass: HomeAssistant, context: Context | None) -> str:
+    """Name of the HA user behind a call, or "" for automations."""
+    if context and context.user_id and (user := await hass.auth.async_get_user(context.user_id)):
+        return user.name or ""
+    return ""
+
+
+async def async_feed(hass: HomeAssistant, store: PetData, pet: dict, by: str = "") -> None:
+    """Press the pet's feeder (if any), record last_fed and take the meal's portion from stock."""
     if feeder := pet.get("feeder_entity"):
         domain = feeder.split(".")[0]
         if domain in ("button", "input_button"):
@@ -46,6 +59,10 @@ async def async_feed(hass: HomeAssistant, store: PetData, pet: dict) -> None:
                 "homeassistant", "turn_on", {ATTR_ENTITY_ID: feeder}, blocking=True
             )
     pet["last_fed"] = dt_util.utcnow().isoformat()
+    pet["last_fed_by"] = by
+    meal = nearest_meal(pet.get("meals") or [], dt_util.now())
+    if pet.get("food_stock") is not None and meal and meal.get("portion"):
+        pet["food_stock"] = round(max(0.0, pet["food_stock"] - meal["portion"]), 2)
     await store.async_save()
 
 
@@ -85,15 +102,24 @@ def async_register_services(hass: HomeAssistant) -> None:
             raise ServiceValidationError("Give entity_id, or pet and care_item")
 
         done = (call.data.get("date") or dt_util.now().date()).isoformat()
+        by = await async_user_name(hass, call.context)
         for care in targets:
             care["last_done"] = done
             dose = call.data.get("dose", care.get("dose", ""))
-            care["history"] = [*care.get("history", []), {"date": done, "dose": dose}][-MAX_HISTORY:]
+            care["history"] = [*care.get("history", []), {"date": done, "dose": dose, "by": by}][-MAX_HISTORY:]
         await store.async_save()
 
     async def feed(call: ServiceCall) -> None:
         store = data()
-        await async_feed(hass, store, pet(store, call.data["pet"]))
+        await async_feed(
+            hass, store, pet(store, call.data["pet"]), await async_user_name(hass, call.context)
+        )
+
+    async def add_food(call: ServiceCall) -> None:
+        store = data()
+        found = pet(store, call.data["pet"])
+        found["food_stock"] = round(max(0.0, (found.get("food_stock") or 0) + call.data["amount"]), 2)
+        await store.async_save()
 
     async def log_weight(call: ServiceCall) -> None:
         store = data()
@@ -109,3 +135,4 @@ def async_register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "mark_done", mark_done, MARK_DONE_SCHEMA)
     hass.services.async_register(DOMAIN, "feed", feed, FEED_SCHEMA)
     hass.services.async_register(DOMAIN, "log_weight", log_weight, LOG_WEIGHT_SCHEMA)
+    hass.services.async_register(DOMAIN, "add_food", add_food, ADD_FOOD_SCHEMA)

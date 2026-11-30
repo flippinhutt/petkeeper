@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
+from typing import Any
 
-from homeassistant.components.calendar import CalendarEntity, CalendarEvent
+from homeassistant.components.calendar import (
+    CalendarEntity,
+    CalendarEntityFeature,
+    CalendarEvent,
+)
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import PetKeeperConfigEntry
-from .models import next_due
+from .models import new_id, next_due
 from .store import PetData
 
 APPOINTMENT_LENGTH = timedelta(hours=1)
@@ -23,9 +29,15 @@ async def async_setup_entry(
 
 
 class PetCalendar(CalendarEntity):
-    """One calendar for all pets (read-only; appointments are edited in the card)."""
+    """One calendar for all pets. Appointments can be added, edited and deleted here;
+    care due dates are read-only (mark them done instead)."""
 
     _attr_has_entity_name = True
+    _attr_supported_features = (
+        CalendarEntityFeature.CREATE_EVENT
+        | CalendarEntityFeature.UPDATE_EVENT
+        | CalendarEntityFeature.DELETE_EVENT
+    )
     _attr_translation_key = "pets"
     _attr_should_poll = False
     _attr_icon = "mdi:paw"
@@ -80,3 +92,72 @@ class PetCalendar(CalendarEntity):
             for e in self._events()
             if e.start_datetime_local < end_date and e.end_datetime_local > start_date
         ]
+
+    # ---- editing (appointments only) ----
+    def _pet_for(self, summary: str) -> tuple[dict, str]:
+        """Pet named before ':' in the title (or the only pet), and the rest as the reason."""
+        name, sep, rest = summary.partition(":")
+        if sep and (pet := self._data.find_pet(name)):
+            return pet, rest.strip()
+        if len(self._data.pets) == 1:
+            return self._data.pets[0], summary.strip()
+        raise ServiceValidationError("Start the title with the pet's name, e.g. 'Zoe: Dental'")
+
+    def _find(self, uid: str) -> tuple[dict, dict]:
+        for pet in self._data.pets:
+            for appt in pet.get("appointments") or []:
+                if appt["id"] == uid:
+                    return pet, appt
+            if any(c["id"] == uid for c in pet["care"]):
+                raise ServiceValidationError(
+                    "Care due dates can't be edited here; mark the item done in PetKeeper"
+                )
+        raise ServiceValidationError("Unknown PetKeeper event")
+
+    @staticmethod
+    def _when(start: datetime | date) -> str:
+        if isinstance(start, datetime):
+            return dt_util.as_local(start).strftime("%Y-%m-%dT%H:%M")
+        return f"{start.isoformat()}T09:00"  # all-day: assume a morning visit
+
+    def _appointment(self, event: dict[str, Any], uid: str) -> tuple[dict, dict]:
+        pet, reason = self._pet_for(event.get("summary") or "")
+        return pet, {
+            "id": uid,
+            "when": self._when(event["dtstart"]),
+            "reason": reason[:100],
+            "notes": (event.get("description") or "")[:500],
+        }
+
+    async def _save(self) -> None:
+        for pet in self._data.pets:
+            pet.setdefault("appointments", []).sort(key=lambda a: a["when"])
+        await self._data.async_save()
+
+    async def async_create_event(self, **kwargs: Any) -> None:
+        pet, appt = self._appointment(kwargs, new_id())
+        pet.setdefault("appointments", []).append(appt)
+        await self._save()
+
+    async def async_update_event(
+        self,
+        uid: str,
+        event: dict[str, Any],
+        recurrence_id: str | None = None,
+        recurrence_range: str | None = None,
+    ) -> None:
+        old_pet, old = self._find(uid)
+        pet, appt = self._appointment(event, uid)
+        old_pet["appointments"].remove(old)
+        pet.setdefault("appointments", []).append(appt)
+        await self._save()
+
+    async def async_delete_event(
+        self,
+        uid: str,
+        recurrence_id: str | None = None,
+        recurrence_range: str | None = None,
+    ) -> None:
+        pet, appt = self._find(uid)
+        pet["appointments"].remove(appt)
+        await self._save()

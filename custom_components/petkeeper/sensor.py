@@ -13,7 +13,15 @@ from homeassistant.util import dt as dt_util
 
 from . import PetKeeperConfigEntry
 from .entity import CareEntity, PetEntity, async_sync_entities
-from .models import age_years, item_status, next_due, pet_meal_state
+from .models import (
+    age_years,
+    food_days_left,
+    item_status,
+    next_due,
+    pet_meal_state,
+    weight_status,
+    weight_trend,
+)
 from .store import PetData
 
 
@@ -30,6 +38,9 @@ async def async_setup_entry(
             yield NextMealSensor(data, pet, "next_meal")
         if pet.get("location_entity"):
             yield LocationSensor(data, pet, "location")
+        if pet.get("food_stock") is not None:
+            yield FoodLeftSensor(data, pet, "food_left")
+            yield FoodDaysLeftSensor(data, pet, "food_days_left")
 
     async_sync_entities(hass, entry, entry.runtime_data, async_add_entities, build, "sensor")
 
@@ -60,6 +71,15 @@ class WeightSensor(PetEntity, SensorEntity):
         weights = self.pet.get("weights")
         return weights[-1]["value"] if weights else None
 
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {
+            "trend_30d_kg": weight_trend(self.pet.get("weights") or [], dt_util.now().date()),
+            "goal_min_kg": self.pet.get("weight_min"),
+            "goal_max_kg": self.pet.get("weight_max"),
+            "goal_status": weight_status(self.pet),
+        }
+
 
 class LastFedSensor(PetEntity, SensorEntity):
     _attr_translation_key = "last_fed"
@@ -70,6 +90,10 @@ class LastFedSensor(PetEntity, SensorEntity):
     def native_value(self) -> datetime | None:
         fed = self.pet.get("last_fed")
         return dt_util.parse_datetime(fed) if fed else None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"by": self.pet.get("last_fed_by") or None}
 
 
 class CareDueSensor(CareEntity, SensorEntity):
@@ -149,3 +173,27 @@ class LocationSensor(PetEntity, SensorEntity):
     @property
     def extra_state_attributes(self) -> dict:
         return {"source": self._tracked}
+
+
+class FoodLeftSensor(PetEntity, SensorEntity):
+    _attr_translation_key = "food_left"
+    _attr_icon = "mdi:food-variant"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    @property
+    def native_value(self) -> float | None:
+        return self.pet.get("food_stock")
+
+    @property
+    def native_unit_of_measurement(self) -> str | None:
+        return self.pet.get("food_unit") or None
+
+
+class FoodDaysLeftSensor(PetEntity, SensorEntity):
+    _attr_translation_key = "food_days_left"
+    _attr_icon = "mdi:calendar-end"
+    _attr_native_unit_of_measurement = UnitOfTime.DAYS
+
+    @property
+    def native_value(self) -> float | None:
+        return food_days_left(self.pet)

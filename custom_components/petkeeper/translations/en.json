@@ -79,6 +79,20 @@
           "description": "Date weighed. Defaults to today."
         }
       }
+    },
+    "add_food": {
+      "name": "Add food",
+      "description": "Add food to a pet's stock (use a negative amount to remove), in the pet's food unit.",
+      "fields": {
+        "pet": {
+          "name": "Pet",
+          "description": "Pet name."
+        },
+        "amount": {
+          "name": "Amount",
+          "description": "Amount to add, in the pet's food unit."
+        }
+      }
     }
   },
   "entity": {
@@ -100,6 +114,12 @@
       },
       "location": {
         "name": "Location"
+      },
+      "food_left": {
+        "name": "Food left"
+      },
+      "food_days_left": {
+        "name": "Food days left"
       }
     },
     "binary_sensor": {
@@ -108,6 +128,9 @@
       },
       "meal_missed": {
         "name": "Meal missed"
+      },
+      "weight_out_of_range": {
+        "name": "Weight out of range"
       }
     },
     "image": {

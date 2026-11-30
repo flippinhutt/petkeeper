@@ -80,7 +80,7 @@ def _meal_ticker(hass: HomeAssistant, data: PetData):
                 key = (now.date(), pet["id"], meal["id"])
                 if meal["time"] == hhmm and key not in fed:
                     fed.add(key)
-                    hass.async_create_task(async_feed(hass, data, pet), eager_start=False)
+                    hass.async_create_task(async_feed(hass, data, pet, "Auto-feed"), eager_start=False)
         if (states := _meal_states(data, now)) != last:
             last = states
             data.notify()

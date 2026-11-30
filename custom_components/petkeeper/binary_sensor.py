@@ -9,7 +9,7 @@ from homeassistant.util import dt as dt_util
 
 from . import PetKeeperConfigEntry
 from .entity import CareEntity, PetEntity, async_sync_entities
-from .models import item_status, pet_meal_state
+from .models import item_status, pet_meal_state, weight_status
 from .store import PetData
 
 
@@ -21,6 +21,8 @@ async def async_setup_entry(
             yield CareOverdueSensor(data, pet, care, "overdue")
         if pet.get("meals"):
             yield MealMissedSensor(data, pet, "meal_missed")
+        if pet.get("weight_min") is not None or pet.get("weight_max") is not None:
+            yield WeightOutOfRangeSensor(data, pet, "weight_out_of_range")
 
     async_sync_entities(hass, entry, entry.runtime_data, async_add_entities, build, "binary_sensor")
 
@@ -43,3 +45,12 @@ class MealMissedSensor(PetEntity, BinarySensorEntity):
     @property
     def is_on(self) -> bool:
         return pet_meal_state(self.pet, dt_util.now())["missed"]
+
+
+class WeightOutOfRangeSensor(PetEntity, BinarySensorEntity):
+    _attr_translation_key = "weight_out_of_range"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    @property
+    def is_on(self) -> bool:
+        return weight_status(self.pet) in ("low", "high")
