@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PetKeeper card demo</title>
+<!-- Mock Home Assistant for checking the card in a plain browser. Run from repo root:
+     python -m http.server 8000  →  http://localhost:8000/dev/card-demo.html  (?lb for pounds, ?user for non-admin) -->
+<!-- font-face must be declared in the document; the ha-icon stub also links it inside its shadow root -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+<style>
+  :root { --primary-text-color: #e1e1e1; --secondary-text-color: #9b9b9b; --card-background-color: #1c1c1c;
+          --primary-color: #03a9f4; --divider-color: rgba(225,225,225,.12); --error-color: #db4437; color-scheme: dark; }
+  body { background: #111; color: var(--primary-text-color); font-family: Roboto, system-ui, sans-serif; margin: 0; padding: 16px; }
+  .wrap { max-width: 520px; margin: 0 auto; display: grid; gap: 16px; }
+  #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #333; padding: 10px 16px; border-radius: 8px; display: none; }
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap"></div>
+<div id="toast"></div>
+<script>
+  // Stubs for HA elements
+  customElements.define("ha-card", class extends HTMLElement {
+    connectedCallback() { Object.assign(this.style, { display: "block", background: "var(--card-background-color)", borderRadius: "12px" }); }
+  });
+  customElements.define("ha-icon", class extends HTMLElement {
+    static get observedAttributes() { return ["icon"]; }
+    connectedCallback() { this._r(); }
+    attributeChangedCallback() { this._r(); }
+    _r() {
+      if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+      const name = (this.getAttribute("icon") || "").replace("mdi:", "mdi-");
+      this.shadowRoot.innerHTML = `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mdi/font@7.4.47/css/materialdesignicons.min.css">
+        <style>:host{display:inline-flex;vertical-align:middle} i{font-size:var(--mdc-icon-size,24px);line-height:1}</style><i class="mdi ${name}"></i>`;
+    }
+  });
+
+  // Minimal enrich (mirrors models.py closely enough for a demo)
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const daysAgo = (n) => { const d = new Date(); d.setHours(12); d.setDate(d.getDate() - n); return iso(d); };
+  function addInterval(s, { n, unit }) {
+    const d = new Date(`${s}T12:00:00`);
+    if (unit === "days") d.setDate(d.getDate() + n);
+    else if (unit === "weeks") d.setDate(d.getDate() + 7 * n);
+    else d.setMonth(d.getMonth() + (unit === "years" ? 12 * n : n));
+    return iso(d);
+  }
+  const RANK = { overdue: 0, due_soon: 1, ok: 2 };
+  function enrich(pet) {
+    const t = new Date(`${daysAgo(0)}T12:00:00`);
+    const care = pet.care.map((c) => {
+      const due = c.interval && c.last_done ? addInterval(c.last_done, c.interval) : null;
+      const left = due ? Math.round((new Date(`${due}T12:00:00`) - t) / 864e5) : null;
+      const status = due == null ? (c.interval && !c.last_done ? "overdue" : "ok") : left < 0 ? "overdue" : left <= 7 ? "due_soon" : "ok";
+      const span = due ? Math.round((new Date(`${due}T12:00:00`) - new Date(`${c.last_done}T12:00:00`)) / 864e5) : 0;
+      const progress = due ? Math.min(1, Math.max(0, (span - left) / span)) : status === "overdue" ? 1 : 0;
+      return { ...c, next_due: due, days_left: left, status, progress };
+    });
+    const key = (c) => [RANK[c.status], c.days_left ?? (c.status === "overdue" ? -1e6 : 1e6)];
+    const shown = care.filter((c) => c.show_on_card !== false).sort((a, b) => key(a)[0] - key(b)[0] || key(a)[1] - key(b)[1]);
+    const top = shown[0];
+    const age = pet.dob ? Math.round(((t - new Date(`${pet.dob}T12:00:00`)) / 864e5 / 365.25) * 10) / 10 : null;
+    const birthday = !!pet.dob && pet.dob.slice(5) === daysAgo(0).slice(5);
+    return { ...pet, care, age, birthday, status: top?.status || "ok", progress: top?.progress || 0, days_left: top ? top.days_left : null,
+      attention: shown.filter((c) => c.status !== "ok").map((c) => ({ name: c.name, status: c.status })) };
+  }
+
+  const avatar = (emoji, bg) =>
+    "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="${bg}"/><text x="50" y="66" font-size="52" text-anchor="middle">${emoji}</text></svg>`);
+  const item = (name, category, last_done, n, unit, extra = {}) =>
+    ({ id: Math.random().toString(16).slice(2, 14), name, category, last_done, interval: n ? { n, unit } : null, show_on_card: true, notes: "", ...extra });
+  let pets = [
+    { id: "thor00000001", name: "Thor", species: "Dog", breed: "Golden Retriever <b>mix</b>", color: "Gold", sex: "male", fixed: true,
+      dob: daysAgo(365 * 4), adoption_date: null, microchip: "985112003456789", notes: "Allergic to chicken.", accent_color: null,
+      photo: "thor.jpg", photo_entity: "image.thor_photo",
+      weights: [{ date: daysAgo(120), value: 30.2 }, { date: daysAgo(60), value: 31.0 }, { date: daysAgo(5), value: 30.6 }],
+      care: [item("Nexgard", "med", daysAgo(26), 1, "months"), item("Nail Trim", "grooming", daysAgo(10), 4, "weeks"),
+             item("Rabies", "vaccine", daysAgo(400), 1, "years"), item("Bath", "grooming", null, 4, "weeks", { show_on_card: false })],
+      linked_rows: [{ label: "Water", entity_id: "sensor.fountain_level" }, { label: "Missing", entity_id: "sensor.gone" }],
+      feed_enabled: true, feeder_entity: "button.feeder", last_fed: new Date(Date.now() - 3 * 3600e3).toISOString() },
+    { id: "luna00000001", name: "Luna", species: "Cat", breed: "Tabby", color: "", sex: "female", fixed: true, dob: daysAgo(365 * 2 + 30),
+      accent_color: "#ff80ab", photo: "luna.jpg", photo_entity: "image.luna_photo", weights: [{ date: daysAgo(3), value: 4.1 }],
+      care: [item("Flea", "med", daysAgo(15), 1, "months"), item("FVRCP", "vaccine", daysAgo(200), 1, "years")],
+      linked_rows: [], feed_enabled: false, feeder_entity: null, last_fed: null, microchip: "", notes: "", adoption_date: null },
+    { id: "milo00000001", name: "Milo", species: "Cat", breed: "", color: "Black", sex: "male", fixed: false, dob: null,
+      accent_color: null, photo: null, photo_entity: "image.milo_photo", weights: [],
+      care: [item("Nail Trim", "grooming", daysAgo(19), 3, "weeks")],
+      linked_rows: [], feed_enabled: false, feeder_entity: null, last_fed: null, microchip: "", notes: "", adoption_date: null },
+    { id: "spik00000001", name: "Spike", species: "Hedgehog", breed: "African pygmy", color: "", sex: "unknown", fixed: null, dob: daysAgo(365),
+      accent_color: null, photo: null, photo_entity: "image.spike_photo", weights: [{ date: daysAgo(30), value: 0.42 }],
+      care: [item("Nail Trim", "grooming", daysAgo(5), 4, "weeks")],
+      linked_rows: [], feed_enabled: false, feeder_entity: null, last_fed: null, microchip: "", notes: "", adoption_date: null },
+  ];
+  const species = ["Dog", "Cat", "Rabbit", "Bird", "Fish", "Reptile", "Hedgehog"];
+  const defaults = {
+    Dog: [item("Nail Trim", "grooming", null, 4, "weeks"), item("Bath", "grooming", null, 4, "weeks"), item("Flea/Tick", "med", null, 1, "months"),
+          item("Heartworm", "med", null, 1, "months"), item("Rabies", "vaccine", null, 1, "years"), item("DHPP", "vaccine", null, 1, "years")],
+    Cat: [item("Nail Trim", "grooming", null, 3, "weeks"), item("Flea", "med", null, 1, "months"), item("Rabies", "vaccine", null, 1, "years"), item("FVRCP", "vaccine", null, 1, "years")],
+    Other: [item("Nail Trim", "grooming", null, 4, "weeks")],
+  };
+
+  const params = new URLSearchParams(location.search);
+  const listeners = new Set();
+  const push = () => listeners.forEach((cb) => cb({ pets: pets.map(enrich), species, default_care: defaults }));
+  const toast = (m) => { const t = document.getElementById("toast"); t.textContent = m; t.style.display = "block"; setTimeout(() => (t.style.display = "none"), 2500); };
+  document.addEventListener("hass-notification", (e) => toast(e.detail.message));
+  document.addEventListener("hass-more-info", (e) => toast(`more-info: ${e.detail.entityId}`));
+
+  const hass = {
+    user: { is_admin: !params.has("user") },
+    config: { unit_system: { mass: params.has("lb") ? "lb" : "kg" } },
+    locale: { language: "en" },
+    states: {
+      "sensor.fountain_level": { entity_id: "sensor.fountain_level", state: "62", attributes: { unit_of_measurement: "%" } },
+      "button.feeder": { entity_id: "button.feeder", state: "unknown", attributes: {} },
+      "image.thor_photo": { state: "x", attributes: { entity_picture: avatar("🐶", "#5d4037") } },
+      "image.luna_photo": { state: "x", attributes: { entity_picture: avatar("🐱", "#455a64") } },
+    },
+    formatEntityState: (s) => `${s.state}${s.attributes.unit_of_measurement ? ` ${s.attributes.unit_of_measurement}` : ""}`,
+    devices: {},
+    connection: {
+      subscribeMessage: async (cb) => { listeners.add(cb); setTimeout(push, 50); return () => listeners.delete(cb); },
+    },
+    callWS: async (msg) => {
+      console.log("callWS", msg);
+      if (msg.type === "petkeeper/pet/save") {
+        const p = msg.pet;
+        if (!p.name?.trim()) throw new Error("required key not provided @ data['name']");
+        if (!p.id) { p.id = Math.random().toString(16).slice(2, 14); p.photo_entity = null; pets.push(p); }
+        else pets = pets.map((x) => (x.id === p.id ? { ...x, ...p } : x));
+        if (!species.includes(p.species)) species.push(p.species);
+        push();
+        return { id: p.id };
+      }
+      if (msg.type === "petkeeper/pet/delete") { pets = pets.filter((x) => x.id !== msg.pet_id); push(); return null; }
+      if (msg.type === "petkeeper/photo/upload") {
+        const p = pets.find((x) => x.id === msg.pet_id);
+        p.photo = "up.jpg"; p.photo_entity = `image.${p.id}`;
+        hass.states[p.photo_entity] = { state: "x", attributes: { entity_picture: `data:image/jpeg;base64,${msg.data}` } };
+        card.hass = { ...hass }; push(); return null;
+      }
+    },
+    callService: async (domain, service, data) => {
+      console.log("callService", domain, service, data);
+      const p = pets.find((x) => x.id === data.pet);
+      if (service === "mark_done") p.care.find((c) => c.id === data.care_item).last_done = data.date;
+      if (service === "feed") p.last_fed = new Date().toISOString();
+      push();
+    },
+  };
+</script>
+<script src="../custom_components/petkeeper/www/petkeeper-card.js"></script>
+<script>
+  const card = document.createElement("petkeeper-card");
+  card.setConfig({ title: "Pets", show_weight_graph: true });
+  document.getElementById("wrap").appendChild(card);
+  card.hass = hass;
+</script>
+</body>
+</html>

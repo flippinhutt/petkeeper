@@ -295,7 +295,8 @@
           this._view = null;
           this._dialogKey = "";
         });
-        dlg.addEventListener("click", (e) => e.target === dlg && dlg.close());
+        // backdrop closes views, but not the editor (a stray tap would lose the draft)
+        dlg.addEventListener("click", (e) => e.target === dlg && this._view?.type !== "edit" && dlg.close());
       }
       this.shadowRoot.querySelector(".head").innerHTML = `
         <div class="title">${esc(this._config.title ?? "Pets")}</div>
@@ -687,6 +688,7 @@
             );
           case "tab":
             v.tab = el.dataset.tab;
+            v.error = null;
             return this._renderDialog(true);
           case "care-add":
             v.careTouched = true;
