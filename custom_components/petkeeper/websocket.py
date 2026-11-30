@@ -23,7 +23,7 @@ MAX_PHOTO_BYTES = 2 * 1024 * 1024
 
 @callback
 def async_register_websocket(hass: HomeAssistant) -> None:
-    for command in (ws_subscribe, ws_save, ws_delete, ws_photo_upload):
+    for command in (ws_subscribe, ws_save, ws_delete, ws_photo_upload, ws_vet_save, ws_vet_delete):
         websocket_api.async_register_command(hass, command)
 
 
@@ -52,10 +52,10 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
 
     @callback
     def push(*_: Any) -> None:
-        today = dt_util.now().date()
+        now = dt_util.now()
         pets = []
         for pet in data.pets:
-            enriched = enrich_pet(pet, today, data.due_soon_days)
+            enriched = enrich_pet(pet, now.date(), data.due_soon_days, now)
             enriched["photo_entity"] = registry.async_get_entity_id(
                 "image", DOMAIN, f"{pet['id']}_photo"
             )
@@ -66,6 +66,7 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
                 {
                     "pets": pets,
                     "species": BUILTIN_SPECIES + data.custom_species,
+                    "vets": data.vets,
                     "default_care": {s: default_care(s) for s in ("Dog", "Cat", "Other")},
                 },
             )
@@ -171,5 +172,41 @@ async def ws_photo_upload(
         return
     pet["photo"] = await hass.async_add_executor_job(data.write_photo, pet["id"], raw, ext)
     pet["photo_updated"] = dt_util.utcnow().isoformat()
+    await data.async_save()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "petkeeper/vet/save", vol.Required("vet"): dict}
+)
+@websocket_api.async_response
+async def ws_vet_save(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Add or update a vet contact."""
+    if (data := _data(hass, connection, msg)) is None:
+        return
+    try:
+        vet = data.upsert_vet(msg["vet"])
+    except vol.Invalid as err:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, humanize_error(msg["vet"], err)
+        )
+        return
+    await data.async_save()
+    connection.send_result(msg["id"], {"id": vet["id"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "petkeeper/vet/delete", vol.Required("vet_id"): str}
+)
+@websocket_api.async_response
+async def ws_vet_delete(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Delete a vet contact and unlink it from pets."""
+    if (data := _data(hass, connection, msg)) is None:
+        return
+    if not data.delete_vet(msg["vet_id"]):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown vet")
+        return
     await data.async_save()
     connection.send_result(msg["id"])

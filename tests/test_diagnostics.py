@@ -21,3 +21,7 @@ async def test_diagnostics_redacts_personal_fields(hass, hass_storage, freezer, 
     assert pet["care"][0]["next_due"] == "2026-12-01"
     assert pet["species"] == "Dog"
     assert diag["due_soon_days"] == 7
+    entry.runtime_data.upsert_vet({"name": "Valley Vet", "phone": "555", "address": "1 Main"})
+    diag = await get_diagnostics_for_config_entry(hass, hass_client, entry)
+    assert diag["vets"][0]["phone"] == "**REDACTED**"
+    assert diag["vets"][0]["address"] == "**REDACTED**"

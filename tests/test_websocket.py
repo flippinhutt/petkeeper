@@ -103,3 +103,32 @@ async def test_photo_upload_and_delete(hass, hass_storage, freezer, hass_ws_clie
     assert pet_device(hass, "aaaaaaaaaaaa") is None
     assert er.async_get(hass).async_get("sensor.thor_age") is None
     assert hass.states.get("sensor.thor_age") is None
+
+
+async def test_vets(hass, hass_storage, freezer, hass_ws_client, hass_read_only_access_token):
+    data = await setup(hass, hass_storage, freezer, freeze=False)
+    client = await ws(hass, hass_ws_client)
+    await client.send_json_auto_id({"type": "petkeeper/vet/save", "vet": {"name": "Valley Vet", "phone": "555"}})
+    vet_id = (await client.receive_json())["result"]["id"]
+    await client.send_json_auto_id({"type": "petkeeper/pet/save", "pet": thor(vet_id=vet_id)})
+    assert (await client.receive_json())["success"]
+
+    await client.send_json_auto_id({"type": "petkeeper/subscribe"})
+    await client.receive_json()
+    event = (await client.receive_json())["event"]
+    assert event["vets"][0]["name"] == "Valley Vet"
+    assert event["pets"][0]["vet_id"] == vet_id
+    assert "meal_missed" in event["pets"][0]
+
+    await client.send_json_auto_id({"type": "petkeeper/vet/save", "vet": {"name": ""}})
+    assert (await client.receive_json())["error"]["code"] == "invalid_format"
+
+    await client.send_json_auto_id({"type": "petkeeper/vet/delete", "vet_id": vet_id})
+    pushed = (await client.receive_json())["event"]
+    assert pushed["vets"] == [] and pushed["pets"][0]["vet_id"] is None
+    assert (await client.receive_json())["success"]
+    assert data.vets == []
+
+    ro = await ws(hass, hass_ws_client, hass_read_only_access_token)
+    await ro.send_json_auto_id({"type": "petkeeper/vet/save", "vet": {"name": "X"}})
+    assert (await ro.receive_json())["error"]["code"] == "unauthorized"
