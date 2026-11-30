@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
-from .models import BUILTIN_SPECIES, PET_SCHEMA, new_id
+from .models import BUILTIN_SPECIES, PET_SCHEMA, VET_SCHEMA, new_id
 
 SERVER_FIELDS = ("photo", "photo_updated", "last_fed")
 
@@ -24,6 +24,7 @@ class PetData:
         self.due_soon_days = due_soon_days
         self.pets: list[dict] = []
         self.custom_species: list[str] = []
+        self.vets: list[dict] = []
         self.photo_dir = Path(hass.config.path(DOMAIN, "photos"))
         self._store: Store[dict] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._listeners: list[Callable[[], None]] = []
@@ -32,9 +33,12 @@ class PetData:
         stored = await self._store.async_load() or {}
         self.pets = stored.get("pets", [])
         self.custom_species = stored.get("custom_species", [])
+        self.vets = stored.get("vets", [])
 
     async def async_save(self) -> None:
-        await self._store.async_save({"pets": self.pets, "custom_species": self.custom_species})
+        await self._store.async_save(
+            {"pets": self.pets, "custom_species": self.custom_species, "vets": self.vets}
+        )
         self.notify()
 
     @callback
@@ -76,10 +80,16 @@ class PetData:
         else:
             pet["id"] = new_id()
 
-        old_care_ids = {c["id"] for c in old["care"]} if old else set()
-        for item in pet["care"]:
-            if item.get("id") not in old_care_ids:
-                item["id"] = new_id()
+        for key in ("care", "meals", "appointments"):
+            old_ids = {x["id"] for x in old.get(key, [])} if old else set()
+            for item in pet[key]:
+                if item.get("id") not in old_ids:
+                    item["id"] = new_id()
+        if pet["vet_id"] and self.vet(pet["vet_id"]) is None:
+            raise vol.Invalid("unknown vet id")
+        pet["vet_id"] = pet["vet_id"] or None
+        pet["meals"].sort(key=lambda m: m["time"])
+        pet["appointments"].sort(key=lambda a: a["when"])
         pet["weights"].sort(key=lambda w: w["date"])
         for field in SERVER_FIELDS:
             pet[field] = old.get(field) if old else None
@@ -92,6 +102,31 @@ class PetData:
         if species not in BUILTIN_SPECIES and species not in self.custom_species:
             self.custom_species.append(species)
         return pet
+
+    def vet(self, vet_id: str) -> dict | None:
+        return next((v for v in self.vets if v["id"] == vet_id), None)
+
+    def upsert_vet(self, raw: dict) -> dict:
+        """Validate and add or replace a vet (in memory; call async_save after)."""
+        vet = VET_SCHEMA(raw)
+        if vet.get("id"):
+            if (old := self.vet(vet["id"])) is None:
+                raise vol.Invalid("unknown vet id")
+            self.vets[self.vets.index(old)] = vet
+        else:
+            vet["id"] = new_id()
+            self.vets.append(vet)
+        return vet
+
+    def delete_vet(self, vet_id: str) -> bool:
+        """Remove a vet and unlink it from pets (in memory)."""
+        if (vet := self.vet(vet_id)) is None:
+            return False
+        self.vets.remove(vet)
+        for pet in self.pets:
+            if pet.get("vet_id") == vet_id:
+                pet["vet_id"] = None
+        return True
 
     def photo_path(self, pet: dict) -> Path | None:
         return self.photo_dir / pet["photo"] if pet.get("photo") else None

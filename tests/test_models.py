@@ -133,3 +133,48 @@ def test_schema_strips_computed_and_server_fields():
 def test_schema_rejects(bad):
     with pytest.raises(vol.Invalid):
         m.PET_SCHEMA(bad)
+
+
+from datetime import datetime, timezone  # noqa: E402
+
+NOW = datetime(2026, 11, 20, 8, 30, tzinfo=timezone.utc)
+MEALS = [{"time": "18:00"}, {"time": "07:00"}]
+
+
+def test_meal_state():
+    fed_early = datetime(2026, 11, 20, 6, 15, tzinfo=timezone.utc)
+    assert m.meal_state(MEALS, None, NOW) == {"next_meal": NOW.replace(hour=18, minute=0), "missed": True}
+    assert m.meal_state(MEALS, fed_early, NOW)["missed"] is False  # fed within 60 min before
+    at_745 = NOW.replace(hour=7, minute=45)
+    assert m.meal_state(MEALS, None, at_745)["missed"] is False  # still inside grace
+    late = NOW.replace(hour=23)
+    assert m.meal_state(MEALS, None, late)["next_meal"] == datetime(2026, 11, 21, 7, 0, tzinfo=timezone.utc)
+    early = NOW.replace(hour=5)
+    assert m.meal_state(MEALS, None, early) == {"next_meal": NOW.replace(hour=7, minute=0), "missed": False}
+    assert m.meal_state([], None, NOW) == {"next_meal": None, "missed": False}
+
+
+def test_enrich_meals():
+    out = m.enrich_pet({"id": "p", "name": "Rex", "care": [], "meals": MEALS, "last_fed": None}, TODAY, 7, NOW)
+    assert out["meal_missed"] is True
+    assert out["next_meal"] == "2026-11-20T18:00:00+00:00"
+
+
+def test_schema_new_fields():
+    out = m.PET_SCHEMA(
+        {
+            "name": "Rex",
+            "species": "Dog",
+            "meals": [{"time": "07:00"}],
+            "appointments": [{"when": "2026-12-01T09:30:00", "reason": "Checkup"}],
+            "location_entity": "device_tracker.rex",
+            "care": [{"name": "Apoquel", "dose": "16 mg", "history": [{"date": "2026-11-01", "dose": "16 mg"}] * 60}],
+        }
+    )
+    assert out["appointments"][0]["when"] == "2026-12-01T09:30"
+    assert len(out["care"][0]["history"]) == m.MAX_HISTORY
+    assert out["auto_feed"] is False and out["vet_id"] is None
+    for bad in ({"meals": [{"time": "25:00"}]}, {"appointments": [{"when": "soon"}]}):
+        with pytest.raises(vol.Invalid):
+            m.PET_SCHEMA({"name": "Rex", "species": "Dog", **bad})
+    assert m.VET_SCHEMA({"name": " Dr X ", "phone": "555"})["name"] == "Dr X"

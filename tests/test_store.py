@@ -102,3 +102,26 @@ async def test_photo_files(hass, hass_storage, tmp_path):
     assert data.photo_path(data.pets[0]).read_bytes() == b"two"
     data.delete_photo("aaaaaaaaaaaa")
     assert list(data.photo_dir.iterdir()) == []
+
+
+async def test_vets_and_new_ids(hass, hass_storage):
+    data = await load(hass, hass_storage)
+    vet = data.upsert_vet({"name": "Valley Vet", "phone": "555-0100"})
+    pet = data.upsert_pet(
+        {
+            "id": "aaaaaaaaaaaa",
+            "name": "Thor",
+            "species": "Dog",
+            "vet_id": vet["id"],
+            "meals": [{"time": "18:00"}, {"time": "07:00", "id": "bad_id"}],
+            "appointments": [{"when": "2026-12-01T09:00"}],
+        }
+    )
+    await data.async_save()
+    assert [x["time"] for x in pet["meals"]] == ["07:00", "18:00"]
+    assert all(len(x["id"]) == 12 and "_" not in x["id"] for x in pet["meals"] + pet["appointments"])
+    assert hass_storage[STORAGE_KEY]["data"]["vets"][0]["name"] == "Valley Vet"
+    with pytest.raises(vol.Invalid):
+        data.upsert_pet({"id": "aaaaaaaaaaaa", "name": "Thor", "species": "Dog", "vet_id": "nope"})
+    assert data.delete_vet(vet["id"]) is True
+    assert data.pets[0]["vet_id"] is None and data.vets == []

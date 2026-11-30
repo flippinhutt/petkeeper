@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import calendar
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from uuid import uuid4
 
 import voluptuous as vol
@@ -13,6 +13,8 @@ CATEGORIES = ["vaccine", "grooming", "med", "custom"]
 UNITS = ["days", "weeks", "months", "years"]
 SEXES = ["male", "female", "unknown"]
 STATUS_RANK = {"overdue": 0, "due_soon": 1, "ok": 2}
+MEAL_GRACE = timedelta(minutes=60)
+MAX_HISTORY = 50
 
 _DEFAULTS = {
     "Dog": [
@@ -101,6 +103,28 @@ def age_years(dob: str | None, today: date) -> float | None:
     return round((today - date.fromisoformat(dob)).days / 365.25, 1)
 
 
+def meal_state(meals: list[dict], last_fed: datetime | None, now: datetime) -> dict:
+    """Next meal time and whether the current meal was missed (not fed within 60 min of it)."""
+    times = sorted(m["time"] for m in meals)
+    if not times:
+        return {"next_meal": None, "missed": False}
+
+    def at(day: date, hhmm: str) -> datetime:
+        hour, minute = map(int, hhmm.split(":"))
+        return datetime.combine(day, time(hour, minute), tzinfo=now.tzinfo)
+
+    today = [at(now.date(), t) for t in times]
+    past = [t for t in today if t <= now]
+    future = [t for t in today if t > now]
+    missed = bool(past) and now >= past[-1] + MEAL_GRACE and (
+        last_fed is None or last_fed < past[-1] - MEAL_GRACE
+    )
+    return {
+        "next_meal": future[0] if future else at(now.date() + timedelta(days=1), times[0]),
+        "missed": missed,
+    }
+
+
 def _is_birthday(dob: str | None, today: date) -> bool:
     if not dob:
         return False
@@ -108,7 +132,7 @@ def _is_birthday(dob: str | None, today: date) -> bool:
     return (born.month, born.day) == (today.month, today.day)
 
 
-def enrich_pet(pet: dict, today: date, due_soon_days: int) -> dict:
+def enrich_pet(pet: dict, today: date, due_soon_days: int, now: datetime | None = None) -> dict:
     """Copy of pet with computed care and summary fields for the card."""
     care = []
     for item in pet.get("care", []):
@@ -131,8 +155,14 @@ def enrich_pet(pet: dict, today: date, due_soon_days: int) -> dict:
         return (STATUS_RANK[c["status"]], days)
 
     top = min(shown, key=urgency, default=None)
+    meals = {"next_meal": None, "missed": False}
+    if now is not None:
+        fed = pet.get("last_fed")
+        meals = meal_state(pet.get("meals") or [], datetime.fromisoformat(fed) if fed else None, now)
     return {
         **pet,
+        "next_meal": meals["next_meal"].isoformat() if meals["next_meal"] else None,
+        "meal_missed": meals["missed"],
         "care": care,
         "age": age_years(pet.get("dob"), today),
         "birthday": _is_birthday(pet.get("dob"), today),
@@ -170,6 +200,16 @@ def _text(max_len: int, required: bool = False):
     return vol.All(vol.Any(None, str), lambda v: (v or "").strip(), vol.Length(max=max_len))
 
 
+def _when(value):
+    """Local appointment time, normalized to YYYY-MM-DDTHH:MM."""
+    try:
+        return datetime.fromisoformat(str(value)).strftime("%Y-%m-%dT%H:%M")
+    except ValueError as err:
+        raise vol.Invalid(f"invalid date/time: {value}") from err
+
+
+MEAL_TIME = vol.Match(r"^([01]\d|2[0-3]):[0-5]\d$", msg="meal time must be HH:MM")
+OPT_ID = vol.Any(None, str)
 ENTITY_ID = vol.Match(r"^[a-z0-9_]+\.[a-z0-9_]+$", msg="invalid entity id")
 
 CARE_SCHEMA = vol.Schema(
@@ -187,6 +227,16 @@ CARE_SCHEMA = vol.Schema(
         ),
         vol.Optional("show_on_card", default=True): bool,
         vol.Optional("notes", default=""): _text(500),
+        vol.Optional("dose", default=""): _text(50),
+        vol.Optional("history", default=list): vol.All(
+            [
+                vol.Schema(
+                    {vol.Required("date"): _req_date, vol.Optional("dose", default=""): _text(50)},
+                    extra=vol.REMOVE_EXTRA,
+                )
+            ],
+            lambda entries: entries[-MAX_HISTORY:],
+        ),
     },
     extra=vol.REMOVE_EXTRA,
 )
@@ -227,6 +277,37 @@ PET_SCHEMA = vol.Schema(
         ],
         vol.Optional("feed_enabled", default=False): bool,
         vol.Optional("feeder_entity", default=None): vol.Any(None, "", ENTITY_ID),
+        vol.Optional("meals", default=list): [
+            vol.Schema(
+                {vol.Optional("id"): OPT_ID, vol.Required("time"): MEAL_TIME},
+                extra=vol.REMOVE_EXTRA,
+            )
+        ],
+        vol.Optional("auto_feed", default=False): bool,
+        vol.Optional("vet_id", default=None): vol.Any(None, "", str),
+        vol.Optional("appointments", default=list): [
+            vol.Schema(
+                {
+                    vol.Optional("id"): OPT_ID,
+                    vol.Required("when"): _when,
+                    vol.Optional("reason", default=""): _text(100),
+                    vol.Optional("notes", default=""): _text(500),
+                },
+                extra=vol.REMOVE_EXTRA,
+            )
+        ],
+        vol.Optional("location_entity", default=None): vol.Any(None, "", ENTITY_ID),
+    },
+    extra=vol.REMOVE_EXTRA,
+)
+
+VET_SCHEMA = vol.Schema(
+    {
+        vol.Optional("id"): OPT_ID,
+        vol.Required("name"): _text(80, required=True),
+        vol.Optional("phone", default=""): _text(40),
+        vol.Optional("address", default=""): _text(200),
+        vol.Optional("notes", default=""): _text(500),
     },
     extra=vol.REMOVE_EXTRA,
 )
