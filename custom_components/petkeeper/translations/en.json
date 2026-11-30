@@ -41,6 +41,10 @@
         "date": {
           "name": "Date",
           "description": "Date it was done. Defaults to today."
+        },
+        "dose": {
+          "name": "Dose",
+          "description": "Dose given, logged in the item's history. Defaults to the item's dose."
         }
       }
     },

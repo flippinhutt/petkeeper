@@ -12,6 +12,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import MassConverter
 
 from .const import DOMAIN
+from .models import MAX_HISTORY
 from .store import PetData, loaded_data
 
 MARK_DONE_SCHEMA = vol.Schema(
@@ -20,6 +21,7 @@ MARK_DONE_SCHEMA = vol.Schema(
         vol.Optional("pet"): cv.string,
         vol.Optional("care_item"): cv.string,
         vol.Optional("date"): cv.date,
+        vol.Optional("dose"): vol.All(cv.string, vol.Length(max=50)),
     }
 )
 FEED_SCHEMA = vol.Schema({vol.Required("pet"): cv.string})
@@ -31,6 +33,20 @@ LOG_WEIGHT_SCHEMA = vol.Schema(
         vol.Optional("date"): cv.date,
     }
 )
+
+
+async def async_feed(hass: HomeAssistant, store: PetData, pet: dict) -> None:
+    """Press the pet's feeder (if any) and record last_fed."""
+    if feeder := pet.get("feeder_entity"):
+        domain = feeder.split(".")[0]
+        if domain in ("button", "input_button"):
+            await hass.services.async_call(domain, "press", {ATTR_ENTITY_ID: feeder}, blocking=True)
+        else:
+            await hass.services.async_call(
+                "homeassistant", "turn_on", {ATTR_ENTITY_ID: feeder}, blocking=True
+            )
+    pet["last_fed"] = dt_util.utcnow().isoformat()
+    await store.async_save()
 
 
 def async_register_services(hass: HomeAssistant) -> None:
@@ -71,21 +87,13 @@ def async_register_services(hass: HomeAssistant) -> None:
         done = (call.data.get("date") or dt_util.now().date()).isoformat()
         for care in targets:
             care["last_done"] = done
+            dose = call.data.get("dose", care.get("dose", ""))
+            care["history"] = [*care.get("history", []), {"date": done, "dose": dose}][-MAX_HISTORY:]
         await store.async_save()
 
     async def feed(call: ServiceCall) -> None:
         store = data()
-        found = pet(store, call.data["pet"])
-        if feeder := found.get("feeder_entity"):
-            domain = feeder.split(".")[0]
-            if domain in ("button", "input_button"):
-                await hass.services.async_call(domain, "press", {ATTR_ENTITY_ID: feeder}, blocking=True)
-            else:
-                await hass.services.async_call(
-                    "homeassistant", "turn_on", {ATTR_ENTITY_ID: feeder}, blocking=True
-                )
-        found["last_fed"] = dt_util.utcnow().isoformat()
-        await store.async_save()
+        await async_feed(hass, store, pet(store, call.data["pet"]))
 
     async def log_weight(call: ServiceCall) -> None:
         store = data()

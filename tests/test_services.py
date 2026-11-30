@@ -52,3 +52,14 @@ async def test_log_weight_pounds(hass, hass_storage, freezer):
     await call(hass, "log_weight", {"pet": "Thor", "weight": 11, "unit": "lb"})
     assert data.pets[0]["weights"][-1] == {"date": "2026-11-20", "value": pytest.approx(4.99, abs=0.01)}
     assert float(hass.states.get("sensor.thor_weight").state) == pytest.approx(4.99, abs=0.01)
+
+
+async def test_mark_done_logs_dose_history(hass, hass_storage, freezer):
+    care = [{**thor()["care"][0], "dose": "1 chew"}]
+    data = await setup(hass, hass_storage, freezer, [thor(care=care)])
+    await call(hass, "mark_done", {"pet": "Thor", "care_item": "Nexgard"})
+    await call(hass, "mark_done", {"pet": "Thor", "care_item": "Nexgard", "date": "2026-11-21", "dose": "half chew"})
+    assert data.pets[0]["care"][0]["history"] == [
+        {"date": "2026-11-20", "dose": "1 chew"},
+        {"date": "2026-11-21", "dose": "half chew"},
+    ]

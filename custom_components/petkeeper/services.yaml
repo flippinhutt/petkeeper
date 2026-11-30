@@ -18,6 +18,10 @@ mark_done:
     date:
       selector:
         date:
+    dose:
+      example: 25 mg
+      selector:
+        text:
 
 feed:
   fields:
