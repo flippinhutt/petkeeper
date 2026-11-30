@@ -13,7 +13,7 @@ CATEGORIES = ["vaccine", "grooming", "med", "custom"]
 UNITS = ["days", "weeks", "months", "years"]
 SEXES = ["male", "female", "unknown"]
 STATUS_RANK = {"overdue": 0, "due_soon": 1, "ok": 2}
-MEAL_GRACE = timedelta(minutes=60)
+DEFAULT_MEAL_GRACE_MIN = 60
 MAX_HISTORY = 50
 
 _DEFAULTS = {
@@ -103,8 +103,11 @@ def age_years(dob: str | None, today: date) -> float | None:
     return round((today - date.fromisoformat(dob)).days / 365.25, 1)
 
 
-def meal_state(meals: list[dict], last_fed: datetime | None, now: datetime) -> dict:
-    """Next meal time and whether the current meal was missed (not fed within 60 min of it)."""
+def meal_state(
+    meals: list[dict], last_fed: datetime | None, now: datetime, grace_min: int = DEFAULT_MEAL_GRACE_MIN
+) -> dict:
+    """Next meal time and whether the current meal was missed (not fed within grace_min of it)."""
+    grace = timedelta(minutes=grace_min)
     times = sorted(m["time"] for m in meals)
     if not times:
         return {"next_meal": None, "missed": False}
@@ -116,13 +119,71 @@ def meal_state(meals: list[dict], last_fed: datetime | None, now: datetime) -> d
     today = [at(now.date(), t) for t in times]
     past = [t for t in today if t <= now]
     future = [t for t in today if t > now]
-    missed = bool(past) and now >= past[-1] + MEAL_GRACE and (
-        last_fed is None or last_fed < past[-1] - MEAL_GRACE
+    missed = bool(past) and now >= past[-1] + grace and (
+        last_fed is None or last_fed < past[-1] - grace
     )
     return {
         "next_meal": future[0] if future else at(now.date() + timedelta(days=1), times[0]),
         "missed": missed,
     }
+
+
+def pet_meal_state(pet: dict, now: datetime) -> dict:
+    """meal_state for a stored pet."""
+    fed = pet.get("last_fed")
+    return meal_state(
+        pet.get("meals") or [],
+        datetime.fromisoformat(fed) if fed else None,
+        now,
+        pet.get("meal_grace_min") or DEFAULT_MEAL_GRACE_MIN,
+    )
+
+
+def nearest_meal(meals: list[dict], now: datetime) -> dict | None:
+    """Meal whose time of day is closest to now (wrapping around midnight)."""
+    minutes = now.hour * 60 + now.minute
+
+    def distance(meal: dict) -> int:
+        hour, minute = map(int, meal["time"].split(":"))
+        diff = abs(hour * 60 + minute - minutes)
+        return min(diff, 1440 - diff)
+
+    return min(meals, key=distance, default=None)
+
+
+def daily_portion(meals: list[dict]) -> float:
+    return sum(m.get("portion") or 0 for m in meals)
+
+
+def food_days_left(pet: dict) -> float | None:
+    """Days of food left at the current daily portion, or None when not tracked."""
+    stock, daily = pet.get("food_stock"), daily_portion(pet.get("meals") or [])
+    if stock is None or daily <= 0:
+        return None
+    return round(stock / daily, 1)
+
+
+def weight_trend(weights: list[dict], today: date, days: int = 30) -> float | None:
+    """Change in kg from the reading at or before `days` ago to the latest (None if unknown)."""
+    if len(weights) < 2:
+        return None
+    cutoff = (today - timedelta(days=days)).isoformat()
+    older = [w for w in weights[:-1] if w["date"] <= cutoff]
+    base = older[-1] if older else weights[0]
+    return round(weights[-1]["value"] - base["value"], 2)
+
+
+def weight_status(pet: dict) -> str | None:
+    """low / high / ok against the pet's goal range, or None without a goal or weight."""
+    weights, low, high = pet.get("weights") or [], pet.get("weight_min"), pet.get("weight_max")
+    if not weights or (low is None and high is None):
+        return None
+    value = weights[-1]["value"]
+    if low is not None and value < low:
+        return "low"
+    if high is not None and value > high:
+        return "high"
+    return "ok"
 
 
 def _is_birthday(dob: str | None, today: date) -> bool:
@@ -155,12 +216,12 @@ def enrich_pet(pet: dict, today: date, due_soon_days: int, now: datetime | None 
         return (STATUS_RANK[c["status"]], days)
 
     top = min(shown, key=urgency, default=None)
-    meals = {"next_meal": None, "missed": False}
-    if now is not None:
-        fed = pet.get("last_fed")
-        meals = meal_state(pet.get("meals") or [], datetime.fromisoformat(fed) if fed else None, now)
+    meals = pet_meal_state(pet, now) if now is not None else {"next_meal": None, "missed": False}
     return {
         **pet,
+        "weight_trend": weight_trend(pet.get("weights") or [], today),
+        "weight_status": weight_status(pet),
+        "food_days_left": food_days_left(pet),
         "next_meal": meals["next_meal"].isoformat() if meals["next_meal"] else None,
         "meal_missed": meals["missed"],
         "care": care,
@@ -208,6 +269,7 @@ def _when(value):
         raise vol.Invalid(f"invalid date/time: {value}") from err
 
 
+_amount = vol.All(vol.Coerce(float), vol.Range(min=0, min_included=False, max=100000))
 MEAL_TIME = vol.Match(r"^([01]\d|2[0-3]):[0-5]\d$", msg="meal time must be HH:MM")
 OPT_ID = vol.Any(None, str)
 ENTITY_ID = vol.Match(r"^[a-z0-9_]+\.[a-z0-9_]+$", msg="invalid entity id")
@@ -231,7 +293,11 @@ CARE_SCHEMA = vol.Schema(
         vol.Optional("history", default=list): vol.All(
             [
                 vol.Schema(
-                    {vol.Required("date"): _req_date, vol.Optional("dose", default=""): _text(50)},
+                    {
+                        vol.Required("date"): _req_date,
+                        vol.Optional("dose", default=""): _text(50),
+                        vol.Optional("by", default=""): _text(80),
+                    },
                     extra=vol.REMOVE_EXTRA,
                 )
             ],
@@ -279,11 +345,22 @@ PET_SCHEMA = vol.Schema(
         vol.Optional("feeder_entity", default=None): vol.Any(None, "", ENTITY_ID),
         vol.Optional("meals", default=list): [
             vol.Schema(
-                {vol.Optional("id"): OPT_ID, vol.Required("time"): MEAL_TIME},
+                {
+                    vol.Optional("id"): OPT_ID,
+                    vol.Required("time"): MEAL_TIME,
+                    vol.Optional("portion", default=None): vol.Any(None, "", _amount),
+                },
                 extra=vol.REMOVE_EXTRA,
             )
         ],
         vol.Optional("auto_feed", default=False): bool,
+        vol.Optional("meal_grace_min", default=DEFAULT_MEAL_GRACE_MIN): vol.All(
+            vol.Coerce(int), vol.Range(min=5, max=720)
+        ),
+        vol.Optional("food_stock", default=None): vol.Any(None, "", vol.All(vol.Coerce(float), vol.Range(min=0, max=100000))),
+        vol.Optional("food_unit", default="g"): _text(20),
+        vol.Optional("weight_min", default=None): vol.Any(None, "", _amount),
+        vol.Optional("weight_max", default=None): vol.Any(None, "", _amount),
         vol.Optional("vet_id", default=None): vol.Any(None, "", str),
         vol.Optional("appointments", default=list): [
             vol.Schema(
@@ -300,6 +377,20 @@ PET_SCHEMA = vol.Schema(
     },
     extra=vol.REMOVE_EXTRA,
 )
+
+def clean_pet(pet: dict) -> dict:
+    """Validate a pet and turn blank optional numbers into None."""
+    pet = PET_SCHEMA(pet)
+    for key in ("food_stock", "weight_min", "weight_max"):
+        if pet[key] == "":
+            pet[key] = None
+    for meal in pet["meals"]:
+        if meal["portion"] == "":
+            meal["portion"] = None
+    if pet["weight_min"] is not None and pet["weight_max"] is not None and pet["weight_min"] > pet["weight_max"]:
+        raise vol.Invalid("weight goal minimum is above the maximum")
+    return pet
+
 
 VET_SCHEMA = vol.Schema(
     {

@@ -13,7 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from . import PetKeeperConfigEntry
 from .entity import CareEntity, PetEntity, async_sync_entities
-from .models import age_years, item_status, meal_state, next_due
+from .models import age_years, item_status, next_due, pet_meal_state
 from .store import PetData
 
 
@@ -102,10 +102,7 @@ class NextMealSensor(PetEntity, SensorEntity):
 
     @property
     def native_value(self) -> datetime | None:
-        fed = self.pet.get("last_fed")
-        return meal_state(
-            self.pet.get("meals") or [], dt_util.parse_datetime(fed) if fed else None, dt_util.now()
-        )["next_meal"]
+        return pet_meal_state(self.pet, dt_util.now())["next_meal"]
 
 
 class LocationSensor(PetEntity, SensorEntity):

@@ -9,7 +9,7 @@ from homeassistant.util import dt as dt_util
 
 from . import PetKeeperConfigEntry
 from .entity import CareEntity, PetEntity, async_sync_entities
-from .models import item_status, meal_state
+from .models import item_status, pet_meal_state
 from .store import PetData
 
 
@@ -42,7 +42,4 @@ class MealMissedSensor(PetEntity, BinarySensorEntity):
 
     @property
     def is_on(self) -> bool:
-        fed = self.pet.get("last_fed")
-        return meal_state(
-            self.pet.get("meals") or [], dt_util.parse_datetime(fed) if fed else None, dt_util.now()
-        )["missed"]
+        return pet_meal_state(self.pet, dt_util.now())["missed"]

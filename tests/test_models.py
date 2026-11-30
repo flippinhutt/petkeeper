@@ -178,3 +178,42 @@ def test_schema_new_fields():
         with pytest.raises(vol.Invalid):
             m.PET_SCHEMA({"name": "Rex", "species": "Dog", **bad})
     assert m.VET_SCHEMA({"name": " Dr X ", "phone": "555"})["name"] == "Dr X"
+
+
+def test_meal_grace_per_pet():
+    pet = {"meals": [{"time": "07:00"}], "last_fed": None, "meal_grace_min": 120}
+    assert m.pet_meal_state(pet, NOW)["missed"] is False  # 08:30, grace runs to 09:00
+    assert m.pet_meal_state({**pet, "meal_grace_min": 60}, NOW)["missed"] is True
+
+
+def test_nearest_meal_and_food():
+    meals = [{"time": "07:00", "portion": 100}, {"time": "18:00", "portion": 150}]
+    assert m.nearest_meal(meals, NOW)["time"] == "07:00"
+    assert m.nearest_meal(meals, NOW.replace(hour=23, minute=50))["time"] == "18:00"
+    assert m.nearest_meal([{"time": "00:30"}, {"time": "12:00"}], NOW.replace(hour=23, minute=50))["time"] == "00:30"
+    assert m.food_days_left({"meals": meals, "food_stock": 1000}) == 4.0
+    assert m.food_days_left({"meals": meals, "food_stock": None}) is None
+    assert m.food_days_left({"meals": [{"time": "07:00"}], "food_stock": 500}) is None
+
+
+def test_weight_trend_and_status():
+    weights = [
+        {"date": "2026-09-01", "value": 30.0},
+        {"date": "2026-10-15", "value": 30.4},
+        {"date": "2026-11-18", "value": 31.2},
+    ]
+    assert m.weight_trend(weights, TODAY) == pytest.approx(0.8)  # vs 2026-10-15 (on/before 10-21)
+    assert m.weight_trend(weights[-1:], TODAY) is None
+    pet = {"weights": weights, "weight_min": 28, "weight_max": 31}
+    assert m.weight_status(pet) == "high"
+    assert m.weight_status({**pet, "weight_max": None}) == "ok"
+    assert m.weight_status({"weights": weights}) is None
+
+
+def test_clean_pet_numbers():
+    out = m.clean_pet({"name": "Rex", "species": "Dog", "food_stock": "", "weight_min": "4.5",
+                       "meals": [{"time": "07:00", "portion": ""}]})
+    assert out["food_stock"] is None and out["weight_min"] == 4.5 and out["meals"][0]["portion"] is None
+    assert out["meal_grace_min"] == 60 and out["food_unit"] == "g"
+    with pytest.raises(vol.Invalid):
+        m.clean_pet({"name": "Rex", "species": "Dog", "weight_min": 10, "weight_max": 5})

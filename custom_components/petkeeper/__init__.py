@@ -16,7 +16,7 @@ from homeassistant.loader import async_get_integration
 from homeassistant.util import dt as dt_util
 
 from .const import CARD_URL, CONF_DUE_SOON_DAYS, DEFAULT_DUE_SOON_DAYS, DOMAIN
-from .models import meal_state
+from .models import pet_meal_state
 from .services import async_feed, async_register_services
 from .store import PetData
 from .websocket import async_register_websocket
@@ -59,17 +59,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PetKeeperConfigEntry) ->
 
 
 def _meal_states(data: PetData, now: datetime) -> tuple:
-    return tuple(
-        (
-            pet["id"],
-            *meal_state(
-                pet.get("meals") or [],
-                dt_util.parse_datetime(pet["last_fed"]) if pet.get("last_fed") else None,
-                now,
-            ).values(),
-        )
-        for pet in data.pets
-    )
+    return tuple((pet["id"], *pet_meal_state(pet, now).values()) for pet in data.pets)
 
 
 def _meal_ticker(hass: HomeAssistant, data: PetData):

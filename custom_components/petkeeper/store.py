@@ -11,9 +11,9 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
-from .models import BUILTIN_SPECIES, PET_SCHEMA, VET_SCHEMA, new_id
+from .models import BUILTIN_SPECIES, VET_SCHEMA, clean_pet, new_id
 
-SERVER_FIELDS = ("photo", "photo_updated", "last_fed")
+SERVER_FIELDS = ("photo", "photo_updated", "last_fed", "last_fed_by")
 
 
 class PetData:
@@ -72,7 +72,7 @@ class PetData:
 
     def upsert_pet(self, raw: dict) -> dict:
         """Validate and add or replace a pet (in memory; call async_save after)."""
-        pet = PET_SCHEMA(raw)
+        pet = clean_pet(raw)
         old = None
         if pet.get("id"):
             if (old := self.pet(pet["id"])) is None:
