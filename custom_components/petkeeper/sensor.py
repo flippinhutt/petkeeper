@@ -30,7 +30,7 @@ async def async_setup_entry(
 
 
 class AgeSensor(PetEntity, SensorEntity):
-    _attr_name = "Age"
+    _attr_translation_key = "age"
     _attr_icon = "mdi:cake-variant"
     _attr_native_unit_of_measurement = UnitOfTime.YEARS
 
@@ -44,7 +44,7 @@ class AgeSensor(PetEntity, SensorEntity):
 
 
 class WeightSensor(PetEntity, SensorEntity):
-    _attr_name = "Weight"
+    _attr_translation_key = "weight"
     _attr_device_class = SensorDeviceClass.WEIGHT
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfMass.KILOGRAMS
@@ -57,7 +57,7 @@ class WeightSensor(PetEntity, SensorEntity):
 
 
 class LastFedSensor(PetEntity, SensorEntity):
-    _attr_name = "Last fed"
+    _attr_translation_key = "last_fed"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_icon = "mdi:food-drumstick"
 

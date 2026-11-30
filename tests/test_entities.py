@@ -45,3 +45,14 @@ async def test_midnight_flips_overdue(hass, hass_storage, freezer):
     async_fire_time_changed(hass)
     await hass.async_block_till_done()
     assert hass.states.get("binary_sensor.thor_nexgard_overdue").state == "on"
+
+
+async def test_renamed_care_item_updates_name(hass, hass_storage, freezer):
+    data = await setup(hass, hass_storage, freezer)
+    assert hass.states.get("sensor.thor_nexgard_due").attributes["friendly_name"] == "Thor Nexgard due"
+    care = [{**THOR["care"][0], "name": "Simparica"}]
+    data.upsert_pet(thor(care=care))
+    await data.async_save()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.thor_nexgard_due").attributes["friendly_name"] == "Thor Simparica due"
+    assert hass.states.get("binary_sensor.thor_nexgard_overdue").attributes["friendly_name"] == "Thor Simparica overdue"

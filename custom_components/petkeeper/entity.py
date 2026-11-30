@@ -55,7 +55,7 @@ class CareEntity(PetEntity):
     def __init__(self, data: PetData, pet: dict, care: dict, suffix: str) -> None:
         super().__init__(data, pet, f"{care['id']}_{suffix}")
         self._care_id = care["id"]
-        self._suffix = suffix
+        self._attr_translation_key = f"care_{suffix}"
 
     @property
     def care(self) -> dict:
@@ -66,8 +66,16 @@ class CareEntity(PetEntity):
         return bool(self.care)
 
     @property
-    def name(self) -> str:
-        return f"{self.care.get('name', '')} {self._suffix}"
+    def translation_placeholders(self) -> dict[str, str]:
+        return {"care": self.care.get("name", "")}
+
+    @property
+    def name(self):
+        # Entity.name is cached; recompute so a renamed care item shows its new name.
+        # shortcut: the entity_id word ("due"/"overdue") follows the UI language, fine unless ids must be English
+        if not self.platform_data:
+            return self._name_internal(None, {})
+        return self._name_internal(self._device_class_name, self.platform_data.platform_translations)
 
 
 @callback

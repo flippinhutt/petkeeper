@@ -27,7 +27,7 @@ async def async_setup_entry(
 
 
 class PhotoImage(PetEntity, ImageEntity):
-    _attr_name = "Photo"
+    _attr_translation_key = "photo"
 
     def __init__(self, hass: HomeAssistant, data: PetData, pet: dict) -> None:
         PetEntity.__init__(self, data, pet, "photo")
