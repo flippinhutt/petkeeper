@@ -1,0 +1,15 @@
+{
+  "domain": "petkeeper",
+  "name": "PetKeeper",
+  "codeowners": ["@flippinhutt"],
+  "config_flow": true,
+  "dependencies": ["http", "image"],
+  "after_dependencies": ["frontend"],
+  "documentation": "https://github.com/flippinhutt/petkeeper",
+  "integration_type": "service",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/flippinhutt/petkeeper/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

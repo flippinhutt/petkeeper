@@ -1,0 +1,135 @@
+"""Pure logic tests."""
+
+from datetime import date
+
+import pytest
+import voluptuous as vol
+
+from custom_components.petkeeper import models as m
+
+TODAY = date(2026, 11, 20)
+
+
+def item(last_done=None, n=None, unit=None, **kw):
+    return {
+        "id": "a1",
+        "name": "Nexgard",
+        "category": "med",
+        "last_done": last_done,
+        "interval": {"n": n, "unit": unit} if n else None,
+        "show_on_card": True,
+        **kw,
+    }
+
+
+@pytest.mark.parametrize(
+    ("start", "n", "unit", "expected"),
+    [
+        (date(2026, 1, 31), 1, "months", date(2026, 2, 28)),
+        (date(2028, 1, 31), 1, "months", date(2028, 2, 29)),
+        (date(2028, 2, 29), 1, "years", date(2029, 2, 28)),
+        (date(2026, 11, 30), 3, "months", date(2027, 2, 28)),
+        (date(2026, 11, 20), 2, "weeks", date(2026, 12, 4)),
+        (date(2026, 11, 20), 10, "days", date(2026, 11, 30)),
+    ],
+)
+def test_add_interval(start, n, unit, expected):
+    assert m.add_interval(start, n, unit) == expected
+
+
+def test_status():
+    assert m.item_status(item("2026-10-25", 1, "months"), TODAY, 7) == "due_soon"
+    assert m.item_status(item("2026-11-01", 1, "months"), TODAY, 7) == "ok"
+    assert m.item_status(item("2026-11-10", 1, "months"), TODAY, 7) == "ok"
+    assert m.item_status(item("2026-10-01", 1, "months"), TODAY, 7) == "overdue"
+    assert m.item_status(item("2026-10-20", 1, "months"), TODAY, 7) == "due_soon"  # due today
+    assert m.item_status(item(None, 1, "months"), TODAY, 7) == "overdue"
+    assert m.item_status(item(None), TODAY, 7) == "ok"
+    assert m.item_status(item("2026-01-01"), TODAY, 7) == "ok"
+    assert m.next_due(item("2026-01-01")) is None
+
+
+def test_progress():
+    assert m.item_progress(item("2026-11-01", 30, "days"), TODAY) == pytest.approx(19 / 30)
+    assert m.item_progress(item("2026-01-01", 30, "days"), TODAY) == 1.0
+    assert m.item_progress(item(None, 30, "days"), TODAY) == 1.0
+    assert m.item_progress(item(None), TODAY) == 0.0
+
+
+def test_age():
+    assert m.age_years("2022-11-20", TODAY) == 4.0
+    assert m.age_years(None, TODAY) is None
+
+
+def test_enrich_picks_most_urgent_shown_item():
+    pet = {
+        "id": "p1",
+        "name": "Thor",
+        "dob": "2022-11-20",
+        "care": [
+            item("2026-11-10", 1, "months", id="ok1", name="Bath"),
+            item("2026-10-25", 1, "months", id="soon", name="Nexgard"),
+            item(None, 1, "years", id="hidden", name="Rabies", show_on_card=False),
+        ],
+    }
+    out = m.enrich_pet(pet, TODAY, 7)
+    assert out["status"] == "due_soon"
+    assert out["days_left"] == 5
+    assert out["progress"] == pytest.approx(26 / 31)
+    assert out["attention"] == [{"name": "Nexgard", "status": "due_soon"}]
+    assert out["age"] == 4.0
+    assert out["birthday"] is True
+    assert out["care"][2]["status"] == "overdue"
+    assert out["care"][1]["next_due"] == "2026-11-25"
+    assert "status" not in pet  # input untouched
+
+
+def test_enrich_no_care():
+    out = m.enrich_pet({"id": "p", "name": "Fish", "care": []}, TODAY, 7)
+    assert out["status"] == "ok"
+    assert out["days_left"] is None
+    assert out["attention"] == []
+    assert out["birthday"] is False
+
+
+def test_default_care():
+    assert [c["name"] for c in m.default_care("Dog")] == [
+        "Nail Trim", "Bath", "Flea/Tick", "Heartworm", "Rabies", "DHPP",
+    ]
+    assert [c["name"] for c in m.default_care("Cat")] == ["Nail Trim", "Flea", "Rabies", "FVRCP"]
+    assert [c["name"] for c in m.default_care("Ferret")] == ["Nail Trim"]
+    assert m.default_care("Cat")[0]["interval"] == {"n": 3, "unit": "weeks"}
+
+
+def test_schema_strips_computed_and_server_fields():
+    out = m.PET_SCHEMA(
+        {
+            "name": " Thor ",
+            "species": "Dog",
+            "status": "ok",
+            "photo": "x.jpg",
+            "last_fed": "2026-01-01T00:00:00",
+            "care": [{"name": "Bath", "status": "ok", "next_due": "2026-01-01"}],
+            "weights": [{"date": "2026-11-01", "value": "5.2"}],
+        }
+    )
+    assert out["name"] == "Thor"
+    assert "status" not in out and "photo" not in out and "last_fed" not in out
+    assert "status" not in out["care"][0] and "next_due" not in out["care"][0]
+    assert out["weights"] == [{"date": "2026-11-01", "value": 5.2}]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"name": "", "species": "Dog"},
+        {"name": "   ", "species": "Dog"},
+        {"name": "Thor", "species": "Dog", "accent_color": "red"},
+        {"name": "Thor", "species": "Dog", "dob": "2026-13-01"},
+        {"name": "Thor", "species": "Dog", "weights": [{"date": "2026-01-01", "value": -1}]},
+        {"name": "Thor", "species": "Dog", "feeder_entity": "not an entity"},
+    ],
+)
+def test_schema_rejects(bad):
+    with pytest.raises(vol.Invalid):
+        m.PET_SCHEMA(bad)
