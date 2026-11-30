@@ -21,7 +21,7 @@ from .services import async_feed, async_register_services
 from .store import PetData
 from .websocket import async_register_websocket
 
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.IMAGE]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.IMAGE, Platform.CALENDAR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type PetKeeperConfigEntry = ConfigEntry[PetData]

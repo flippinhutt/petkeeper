@@ -94,16 +94,30 @@
       },
       "care_due": {
         "name": "{care} due"
+      },
+      "next_meal": {
+        "name": "Next meal"
+      },
+      "location": {
+        "name": "Location"
       }
     },
     "binary_sensor": {
       "care_overdue": {
         "name": "{care} overdue"
+      },
+      "meal_missed": {
+        "name": "Meal missed"
       }
     },
     "image": {
       "photo": {
         "name": "Photo"
+      }
+    },
+    "calendar": {
+      "pets": {
+        "name": "PetKeeper"
       }
     }
   }
