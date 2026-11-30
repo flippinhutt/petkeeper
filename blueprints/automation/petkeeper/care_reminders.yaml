@@ -1,0 +1,98 @@
+blueprint:
+  name: PetKeeper care reminders
+  author: flippinhutt
+  description: >
+    Sends one phone notification per pet care item that is overdue (and optionally due soon),
+    every day at the time you choose. Each notification has a **Mark done** button that marks
+    the item done today. New pets and care items are picked up automatically.
+  domain: automation
+  source_url: https://github.com/flippinhutt/petkeeper/blob/main/blueprints/automation/petkeeper/care_reminders.yaml
+  homeassistant:
+    min_version: "2026.3.0"
+  input:
+    notify_device:
+      name: Phone
+      description: Home Assistant Companion app device to notify.
+      selector:
+        device:
+          filter:
+            - integration: mobile_app
+    time:
+      name: Time
+      description: When to send the daily reminders.
+      default: "09:00:00"
+      selector:
+        time: {}
+    include_due_soon:
+      name: Include due soon
+      description: Also remind about items that are due soon, not only overdue ones.
+      default: false
+      selector:
+        boolean: {}
+
+mode: queued
+max: 20
+
+triggers:
+  - trigger: time
+    at: !input time
+    id: daily
+  - trigger: event
+    event_type: mobile_app_notification_action
+    id: done
+
+variables:
+  notify_device: !input notify_device
+  include_due_soon: !input include_due_soon
+  statuses: "{{ ['overdue', 'due_soon'] if include_due_soon else ['overdue'] }}"
+  items: >
+    {{ expand(integration_entities('petkeeper'))
+       | selectattr('domain', 'eq', 'sensor')
+       | selectattr('attributes.status', 'defined')
+       | selectattr('attributes.status', 'in', statuses)
+       | map(attribute='entity_id') | list }}
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: daily
+        sequence:
+          - repeat:
+              for_each: "{{ items }}"
+              sequence:
+                - domain: mobile_app
+                  type: notify
+                  device_id: !input notify_device
+                  title: "{{ state_attr(repeat.item, 'pet') }}"
+                  message: >
+                    {% set name = state_attr(repeat.item, 'friendly_name') | replace(state_attr(repeat.item, 'pet') ~ ' ', '', 1) | regex_replace(' due$', '') %}
+                    {% set due = states(repeat.item) %}
+                    {% if due in ['unknown', 'unavailable'] %}{{ name }} has never been done.
+                    {% else %}{% set days = (strptime(due, '%Y-%m-%d').date() - now().date()).days %}
+                    {%- if days < 0 %}{{ name }} is {{ -days }} day{{ 's' if days != -1 }} overdue.
+                    {%- elif days == 0 %}{{ name }} is due today.
+                    {%- else %}{{ name }} is due in {{ days }} day{{ 's' if days != 1 }}.{% endif %}{% endif %}
+                  data:
+                    tag: "petkeeper-{{ repeat.item }}"
+                    actions:
+                      - action: "PETKEEPER_DONE|{{ repeat.item }}"
+                        title: Mark done
+      - conditions:
+          - condition: trigger
+            id: done
+          - condition: template
+            value_template: >
+              {% set parts = (trigger.event.data.action | default('')).split('|') %}
+              {{ parts[0] == 'PETKEEPER_DONE' and parts | count == 2
+                 and parts[1] in integration_entities('petkeeper') }}
+        sequence:
+          - action: petkeeper.mark_done
+            data:
+              entity_id: "{{ trigger.event.data.action.split('|')[1] }}"
+          - domain: mobile_app
+            type: notify
+            device_id: !input notify_device
+            message: clear_notification
+            data:
+              tag: "petkeeper-{{ trigger.event.data.action.split('|')[1] }}"

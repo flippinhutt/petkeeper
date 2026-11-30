@@ -803,6 +803,20 @@
     }
   }
 
+  // Card picker "By entity" (HA 2026.6+; older versions ignore it): offer the card for PetKeeper
+  // entities and for the Marketplace/HACS update entity, which is the only one before any pet exists.
+  function getEntitySuggestion(hass, entityId) {
+    const entry = hass.entities?.[entityId];
+    if (/^update\.petkeeper(_\d+)?$/.test(entityId) && ["marketplace", "hacs"].includes(entry?.platform)) {
+      return { config: { type: "custom:petkeeper-card" } };
+    }
+    if (entry?.platform !== "petkeeper") return null;
+    const device = hass.devices?.[entry.device_id];
+    const name = device && (device.name_by_user || device.name);
+    const all = { config: { type: "custom:petkeeper-card" }, label: "All pets" };
+    return name ? [all, { config: { type: "custom:petkeeper-card", pets: [name] }, label: `${name} only` }] : all;
+  }
+
   if (!customElements.get("petkeeper-card")) customElements.define("petkeeper-card", PetKeeperCard);
   if (!customElements.get("petkeeper-card-editor")) customElements.define("petkeeper-card-editor", PetKeeperCardEditor);
   window.customCards = window.customCards || [];
@@ -810,6 +824,7 @@
     window.customCards.push({
       type: "petkeeper-card", name: "PetKeeper", preview: false,
       description: "Your pets with care reminders, weight and linked devices.",
+      getEntitySuggestion,
     });
   }
 })();

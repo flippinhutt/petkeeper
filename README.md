@@ -96,8 +96,9 @@ The dashboard card is registered automatically — no dashboard resource to add.
 
 ## Adding the card
 
-Edit a dashboard → **Add card** → **By card** tab → search **PetKeeper**. (The **By entity** tab
-won't list it until you have pets.) Or in YAML:
+Edit a dashboard → **Add card** → **By card** tab → search **PetKeeper**. On Home Assistant 2026.6+ it is
+also suggested in the **By entity** tab when you pick a pet's entity (or the PetKeeper update entity).
+Or in YAML:
 
 ```yaml
 type: custom:petkeeper-card
@@ -150,6 +151,14 @@ Entities appear and disappear as you add or remove pets and care items — no re
 | `petkeeper.mark_done` | `entity_id` (one or more `_due` sensors) **or** `pet` + `care_item`; optional `date` (default today) |
 | `petkeeper.feed` | `pet` |
 | `petkeeper.log_weight` | `pet`, `weight`, optional `unit` (`kg`/`lb`, default your unit system), optional `date` |
+
+## Care reminders blueprint
+
+[![Import blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fflippinhutt%2Fpetkeeper%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fpetkeeper%2Fcare_reminders.yaml)
+
+Sends one phone notification per overdue care item every day at a time you pick (optionally also
+items due soon). Each notification has a **Mark done** button. New pets and care items are picked up
+automatically — no need to edit the automation. Needs the Home Assistant Companion app.
 
 ## Automation examples
 
