@@ -1,0 +1,54 @@
+mark_done:
+  fields:
+    entity_id:
+      selector:
+        entity:
+          integration: petkeeper
+          domain: sensor
+          device_class: date
+          multiple: true
+    pet:
+      example: Thor
+      selector:
+        text:
+    care_item:
+      example: Nail Trim
+      selector:
+        text:
+    date:
+      selector:
+        date:
+
+feed:
+  fields:
+    pet:
+      required: true
+      example: Thor
+      selector:
+        text:
+
+log_weight:
+  fields:
+    pet:
+      required: true
+      example: Thor
+      selector:
+        text:
+    weight:
+      required: true
+      example: 5.2
+      selector:
+        number:
+          min: 0.01
+          max: 1000
+          step: 0.01
+          mode: box
+    unit:
+      selector:
+        select:
+          options:
+            - kg
+            - lb
+    date:
+      selector:
+        date:

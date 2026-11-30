@@ -15,6 +15,7 @@ from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
 from .const import CARD_URL, CONF_DUE_SOON_DAYS, DEFAULT_DUE_SOON_DAYS, DOMAIN
+from .services import async_register_services
 from .store import PetData
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.IMAGE]
@@ -33,6 +34,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
         version = (await async_get_integration(hass, DOMAIN)).version
         add_extra_js_url(hass, f"{CARD_URL}?v={version}")
+    async_register_services(hass)
     return True
 
 

@@ -20,5 +20,34 @@
         }
       }
     }
+  },
+  "services": {
+    "mark_done": {
+      "name": "Mark done",
+      "description": "Mark one or more pet care items as done.",
+      "fields": {
+        "entity_id": {"name": "Care items", "description": "Care due sensors to mark done."},
+        "pet": {"name": "Pet", "description": "Pet name (use with care item instead of entities)."},
+        "care_item": {"name": "Care item", "description": "Care item name, e.g. Nail Trim."},
+        "date": {"name": "Date", "description": "Date it was done. Defaults to today."}
+      }
+    },
+    "feed": {
+      "name": "Feed",
+      "description": "Record that a pet was fed and press its feeder, if set.",
+      "fields": {
+        "pet": {"name": "Pet", "description": "Pet name."}
+      }
+    },
+    "log_weight": {
+      "name": "Log weight",
+      "description": "Add a weight entry for a pet.",
+      "fields": {
+        "pet": {"name": "Pet", "description": "Pet name."},
+        "weight": {"name": "Weight", "description": "Weight value."},
+        "unit": {"name": "Unit", "description": "kg or lb. Defaults to your unit system."},
+        "date": {"name": "Date", "description": "Date weighed. Defaults to today."}
+      }
+    }
   }
 }
