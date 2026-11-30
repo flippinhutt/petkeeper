@@ -1,0 +1,24 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "PetKeeper is already set up."
+    },
+    "step": {
+      "user": {
+        "description": "Add PetKeeper, then add the PetKeeper card to a dashboard to create your pets."
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "data": {
+          "due_soon_days": "Due soon window (days)"
+        },
+        "data_description": {
+          "due_soon_days": "Care items due within this many days show as due soon."
+        }
+      }
+    }
+  }
+}
