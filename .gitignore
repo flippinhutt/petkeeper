@@ -1,0 +1,5 @@
+# reference screenshots (not ours to publish)
+FB_IMG_*.jpg
+__pycache__/
+.venv/
+.pytest_cache/

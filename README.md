@@ -1,0 +1,213 @@
+# PetKeeper
+
+Pet management for Home Assistant. Track every pet's profile, photo, weight and recurring care
+(vaccines, grooming, meds, nail trims), see who needs attention at a glance on a dashboard card,
+and build automations around it.
+
+> **Status: in development.** The design is final (see
+> [`docs/superpowers/specs/2026-11-30-petkeeper-design.md`](docs/superpowers/specs/2026-11-30-petkeeper-design.md));
+> code is not released yet. This README describes v1 as designed.
+
+---
+
+## Features
+
+### Pet profiles
+- Name, type (Dog, Cat, Rabbit, Bird, Fish, Reptile — or **any custom type**; custom types are remembered)
+- Breed, color, sex, spayed/neutered
+- Date of birth (drives the age sensor and a 🎂 birthday icon)
+- Adoption date (optional)
+- Microchip ID and free-text notes
+- Photo — upload straight from your phone in the card editor
+- Accent color per pet
+
+### Weight tracking
+- Full weight history (add back-dated entries)
+- Shown in kg or lb based on your Home Assistant unit system
+- Optional weight graph on the card
+
+### Care items
+One flexible list per pet. Each item has a name, a category (**vaccine, grooming, med, custom**),
+the date it was last done, and an optional repeat interval (days / weeks / months / years).
+
+New pets start with suggested items you can uncheck or edit:
+
+| Type | Suggested items |
+|---|---|
+| Dog | Nail Trim (4 wk), Bath (4 wk), Flea/Tick (1 mo), Heartworm (1 mo), Rabies (1 yr), DHPP (1 yr) |
+| Cat | Nail Trim (3 wk), Flea (1 mo), Rabies (1 yr), FVRCP (1 yr) |
+| Other | Nail Trim (4 wk) |
+
+Suggestions are starting points only — follow your vet's schedule.
+
+Each item is **on time**, **due soon** (within 7 days by default) or **overdue**.
+
+### Linked devices (optional)
+- Show any existing HA entity on a pet, e.g. `Water: sensor.fountain_ml`
+- Feed button that records "last fed" and can press a feeder button/switch/script
+
+### Dashboard card
+- Pets grouped by type — dogs on one row, cats on the next, and so on
+- Round photo with a **status ring**: green on time, amber due soon, red overdue; the ring fills
+  as the next item approaches its due date
+- Pill under the photo with time until the next item ("3d", "2d late")
+- Chips for items that need attention
+- Tap a pet for details: weight (+ graph), full care list with **Mark done**, linked devices, Feed
+- Pencil opens the editor: **Info / Care / Weight / Devices** tabs
+- Editable colors: accent per pet, ring colors per card; everything else follows your HA theme
+- Visual card editor — no YAML required
+
+---
+
+## Requirements
+
+- Home Assistant **2026.1** or newer
+- Admin user to install and to edit pets
+
+## Installation
+
+### Home Assistant 2026.11+ (built-in Marketplace)
+
+1. Go to **Settings → Marketplace**.
+2. Select **Add from link** (upper right).
+3. Enter `https://github.com/flippinhutt/petkeeper` and select **Add**. If asked for a type, choose **Integration**.
+   - First time adding a link: the Marketplace asks you to connect GitHub (device sign-in code).
+4. Open **PetKeeper** and select **Install**.
+5. If a restart is requested, do it from **Settings → System → Repairs**.
+6. Go to **Settings → Devices & services → Add integration → PetKeeper**. No form — one click.
+
+### Home Assistant 2026.10 or older (HACS)
+
+1. **HACS → ⋮ → Custom repositories**.
+2. Repository `https://github.com/flippinhutt/petkeeper`, type **Integration** → **Add**.
+3. Search **PetKeeper** → **Download**.
+4. Restart Home Assistant.
+5. **Settings → Devices & services → Add integration → PetKeeper**.
+
+### Manual
+
+1. Copy `custom_components/petkeeper` into `/config/custom_components/`.
+2. Restart Home Assistant.
+3. **Settings → Devices & services → Add integration → PetKeeper**.
+
+The dashboard card is registered automatically — no dashboard resource to add.
+
+---
+
+## Adding the card
+
+Edit a dashboard → **Add card** → search **PetKeeper**. Or in YAML:
+
+```yaml
+type: custom:petkeeper-card
+```
+
+### Card options
+
+| Option | Default | Description |
+|---|---|---|
+| `pets` | all | List of pet names to show |
+| `species_order` | `[Dog, Cat]` then others A–Z | Order of type groups |
+| `show_weight_graph` | `false` | Show weight graph in the pet details |
+| `colors.ok` | green | Ring color when everything is on time |
+| `colors.due_soon` | amber | Ring color when something is due soon |
+| `colors.overdue` | red | Ring color when something is overdue |
+
+```yaml
+type: custom:petkeeper-card
+pets: [Thor, Lowkey, Smokey]
+species_order: [Cat, Dog]
+show_weight_graph: true
+colors:
+  ok: "#4caf50"
+  due_soon: "#ffc107"
+  overdue: "#f44336"
+```
+
+---
+
+## Entities
+
+Each pet becomes a device. Example for a pet named Thor with a care item "NexGard":
+
+| Entity | Description |
+|---|---|
+| `sensor.thor_age` | Age in years |
+| `sensor.thor_weight` | Latest weight |
+| `sensor.thor_last_fed` | Last fed timestamp |
+| `image.thor_photo` | Photo |
+| `sensor.thor_nextgard_due` | Next due date (attributes: last done, interval, category, status) |
+| `binary_sensor.thor_nextgard_overdue` | On when overdue |
+
+Entities appear and disappear as you add or remove pets and care items — no restart.
+
+## Actions
+
+| Action | Fields |
+|---|---|
+| `petkeeper.mark_done` | `entity_id` (a `_due` sensor), optional `date` (default today) |
+| `petkeeper.feed` | `pet` |
+| `petkeeper.log_weight` | `pet`, `weight`, optional `date` |
+
+## Automation examples
+
+Notify when any care item becomes overdue:
+
+```yaml
+alias: Pet care overdue
+triggers:
+  - trigger: state
+    entity_id:
+      - binary_sensor.thor_nextgard_overdue
+      - binary_sensor.thor_nail_trim_overdue
+    to: "on"
+actions:
+  - action: notify.mobile_app_phone
+    data:
+      message: "{{ state_attr(trigger.entity_id, 'friendly_name') }}"
+```
+
+Mark NexGard done from an NFC tag on the treat jar:
+
+```yaml
+alias: NexGard given
+triggers:
+  - trigger: tag
+    tag_id: nextgard-jar
+actions:
+  - action: petkeeper.mark_done
+    target:
+      entity_id: sensor.thor_nextgard_due
+```
+
+---
+
+## Data & privacy
+
+- All data stays local in `/config/.storage/petkeeper` and is included in Home Assistant backups.
+- Photos are stored in `/config/petkeeper/photos/`, resized to 512 px, and only served to
+  logged-in users through the image entity.
+- No cloud services, no external Python dependencies.
+
+## Development
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install pytest-homeassistant-custom-component
+pytest
+```
+
+Card preview without Home Assistant: open `dev/card-demo.html` in a browser (mocked data).
+
+CI runs pytest, `hassfest` and the HACS validation action on every push.
+
+## Roadmap (not in v1)
+
+- Vet contacts and appointments
+- Medication dosage tracking
+- Feeding schedules
+- Pet location tracking
+
+## License
+
+MIT
