@@ -42,6 +42,23 @@ Suggestions are starting points only — follow your vet's schedule.
 
 Each item is **on time**, **due soon** (within 7 days by default) or **overdue**.
 
+### Medication doses
+- Give care items a dose (e.g. "25 mg", "1 chew")
+- Every **Mark done** records the date and dose given; the last doses show when you mark it done
+
+### Feeding schedule
+- Meal times per pet (e.g. 07:00 and 18:00)
+- **Meal missed** turns on 60 minutes after a meal time if nobody pressed **Feed**
+- Optional auto-feed: PetKeeper presses the pet's feeder button/switch/script at each meal time
+
+### Vet contacts & appointments
+- Vet contacts (name, phone, address, notes) shared between pets; tap the phone number to call
+- Appointments per pet, shown on the card and in the **PetKeeper calendar** together with care due dates
+
+### Location
+- Link any existing tracker or room sensor (e.g. a GPS collar `device_tracker`, a Bermuda BLE area
+  sensor); the card shows where the pet is and `sensor.<pet>_location` mirrors it
+
 ### Linked devices (optional)
 - Show any existing HA entity on a pet, e.g. `Water: sensor.fountain_ml`
 - Feed button that records "last fed" and can press a feeder button/switch/script
@@ -53,7 +70,7 @@ Each item is **on time**, **due soon** (within 7 days by default) or **overdue**
 - Pill under the photo with time until the next item ("3d", "2d late")
 - Chips for items that need attention
 - Tap a pet for details: weight (+ graph), full care list with **Mark done**, linked devices, Feed
-- Pencil opens the editor: **Info / Care / Weight / Devices** tabs
+- Pencil opens the editor: **Info / Care / Vet / Weight / Devices** tabs
 - Editable colors: accent per pet, ring colors per card; everything else follows your HA theme
 - Visual card editor — no YAML required
 
@@ -141,6 +158,10 @@ Each pet becomes a device. Example for a pet named Thor with a care item "NexGar
 | `image.thor_photo` | Photo |
 | `sensor.thor_nexgard_due` | Next due date (attributes: last done, interval, category, status) |
 | `binary_sensor.thor_nexgard_overdue` | On when overdue |
+| `sensor.thor_next_meal` | Next meal time (only with meal times) |
+| `binary_sensor.thor_meal_missed` | On when a meal was missed (only with meal times) |
+| `sensor.thor_location` | State of the linked tracker (only when linked) |
+| `calendar.petkeeper` | All pets' vet appointments and care due dates |
 
 Entities appear and disappear as you add or remove pets and care items — no restart.
 
@@ -148,8 +169,8 @@ Entities appear and disappear as you add or remove pets and care items — no re
 
 | Action | Fields |
 |---|---|
-| `petkeeper.mark_done` | `entity_id` (one or more `_due` sensors) **or** `pet` + `care_item`; optional `date` (default today) |
-| `petkeeper.feed` | `pet` |
+| `petkeeper.mark_done` | `entity_id` (one or more `_due` sensors) **or** `pet` + `care_item`; optional `date` (default today), optional `dose` (default the item's dose) |
+| `petkeeper.feed` | `pet`; presses the feeder if set and records last fed |
 | `petkeeper.log_weight` | `pet`, `weight`, optional `unit` (`kg`/`lb`, default your unit system), optional `date` |
 
 ## Care reminders blueprint
@@ -218,10 +239,8 @@ CI runs pytest, `hassfest`, the HACS validation action and a card syntax check o
 
 ## Roadmap (not in v1)
 
-- Vet contacts and appointments
-- Medication dosage tracking
-- Feeding schedules
-- Pet location tracking
+- Edit appointments from the HA calendar
+- Food inventory
 
 ## License
 

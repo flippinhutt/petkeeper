@@ -12,7 +12,8 @@
   const CATEGORIES = ["vaccine", "grooming", "med", "custom"];
   const UNITS = ["days", "weeks", "months", "years"];
   const LB_PER_KG = 2.2046226218;
-  const COMPUTED = ["status", "progress", "days_left", "attention", "age", "birthday", "photo_entity"];
+  const COMPUTED = ["status", "progress", "days_left", "attention", "age", "birthday", "photo_entity", "next_meal", "meal_missed"];
+  const PET_DEFAULTS = { meals: [], auto_feed: false, vet_id: null, appointments: [], location_entity: null };
 
   const esc = (v) =>
     String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -101,7 +102,10 @@
     .dlg { padding: 16px; }
     .dhead { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
     .dhead .info { flex: 1; }
-    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .loc { font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    a { color: var(--primary-color, #03a9f4); }
+    .hist { font-size: .85em; color: var(--secondary-text-color); }
     .stat { background: rgba(127,127,127,.1); border-radius: 10px; padding: 8px; text-align: center; }
     .stat b { display: block; font-size: 1.1em; }
     .stat span { font-size: .75em; color: var(--secondary-text-color); }
@@ -234,6 +238,20 @@
       return this._data?.pets.find((p) => p.id === id);
     }
 
+    _location(pet) {
+      const st = pet.location_entity && this._hass?.states[pet.location_entity];
+      if (!st || ["unknown", "unavailable"].includes(st.state)) return null;
+      return { home: "Home", not_home: "Away" }[st.state] || st.state;
+    }
+
+    _vet(pet) {
+      return pet.vet_id ? (this._data?.vets || []).find((v) => v.id === pet.vet_id) : null;
+    }
+
+    _time(iso) {
+      return new Date(iso).toLocaleTimeString(this._hass?.locale?.language, { hour: "numeric", minute: "2-digit" });
+    }
+
     _photoUrl(pet) {
       return pet.photo && pet.photo_entity ? this._hass?.states[pet.photo_entity]?.attributes.entity_picture : null;
     }
@@ -260,7 +278,7 @@
     _render() {
       if (!this._config || !this._hass) return;
       const key = JSON.stringify([
-        this._data, this._config, this._error, this._lb, this._admin, this._pets().map((p) => this._photoUrl(p)),
+        this._data, this._config, this._error, this._lb, this._admin, this._pets().map((p) => [this._photoUrl(p), this._location(p)]),
       ]);
       if (key !== this._mainKey) {
         this._mainKey = key;
@@ -331,8 +349,9 @@
 
     _chips(pet, max) {
       const colors = this._colors();
-      const items = pet.attention.slice(0, max);
-      const more = pet.attention.length - items.length;
+      const all = [...(pet.meal_missed ? [{ name: "Meal missed", status: "overdue" }] : []), ...pet.attention];
+      const items = all.slice(0, max);
+      const more = all.length - items.length;
       return `<div class="chips">${items
         .map((a) => `<span class="chip" style="color:${esc(colors[a.status])}">${esc(a.name)}</span>`)
         .join("")}${more > 0 ? `<span class="chip">+${more}</span>` : ""}</div>`;
@@ -345,6 +364,7 @@
           <div class="info">
             <div class="name">${esc(pet.name)}${pet.birthday ? " 🎂" : ""}</div>
             <div class="sub">${esc(this._subtitle(pet))}</div>
+            ${this._location(pet) ? `<div class="loc">📍 ${esc(this._location(pet))}</div>` : ""}
             ${this._chips(pet, size === "big" ? 4 : 2)}
           </div>
         </button>`;
@@ -403,6 +423,7 @@
         [pet.age == null ? "—" : `${pet.age.toFixed(1)}`, "Age (yrs)"],
         [this._weight(latest?.value), "Weight"],
         [ago(pet.last_fed), "Last fed"],
+        ...(pet.next_meal ? [[this._time(pet.next_meal), pet.meal_missed ? "Meal missed!" : "Next meal"]] : []),
       ];
       const graph = this._config.show_weight_graph && pet.weights.length > 1 ? this._graph(pet) : "";
       const care = pet.care
@@ -410,7 +431,7 @@
           (c) => `
           <${this._admin ? "button" : "div"} class="row" data-action="mark" data-care="${esc(c.id)}">
             <ha-icon icon="${STATUS_ICON[c.status]}" style="color:${esc(colors[c.status])}"></ha-icon>
-            <div class="grow">${esc(c.name)}<small>${esc(dueText(c, lang))}</small></div>
+            <div class="grow">${esc(c.name)}<small>${esc([dueText(c, lang), c.dose].filter(Boolean).join(" · "))}</small></div>
             <ha-icon icon="${CATEGORY_ICON[c.category] || CATEGORY_ICON.custom}" style="color:var(--secondary-text-color)"></ha-icon>
           </${this._admin ? "button" : "div"}>`
         )
@@ -423,6 +444,20 @@
             <div class="grow">${esc(r.label)}</div><span>${esc(value)}</span></button>`;
         })
         .join("");
+      const vet = this._vet(pet);
+      const vetHtml = vet
+        ? `<h4>Vet</h4><div class="row"><ha-icon icon="mdi:hospital-box-outline"></ha-icon><div class="grow">${esc(vet.name)}
+            ${vet.address ? `<small>${esc(vet.address)}</small>` : ""}</div>
+            ${vet.phone ? `<a href="tel:${esc(vet.phone.replace(/[^0-9+]/g, ""))}">${esc(vet.phone)}</a>` : ""}</div>`
+        : "";
+      const soon = Date.now() - 3600e3;
+      const appts = (pet.appointments || [])
+        .filter((a) => new Date(a.when).getTime() >= soon)
+        .map(
+          (a) => `<div class="row"><ha-icon icon="mdi:calendar-clock"></ha-icon><div class="grow">${esc(a.reason || "Vet appointment")}
+            <small>${esc(`${fmtDate(a.when.slice(0, 10), lang)} ${this._time(a.when)}`)}${a.notes ? ` · ${esc(a.notes)}` : ""}</small></div></div>`
+        )
+        .join("");
       const sexes = { male: "Male", female: "Female" };
       const facts = [
         ["Type", pet.species],
@@ -431,6 +466,7 @@
         ["Born", fmtDate(pet.dob, lang)],
         ["Adopted", fmtDate(pet.adoption_date, lang)],
         ["Microchip", pet.microchip],
+        ["Location", this._location(pet)],
         ["Notes", pet.notes],
       ].filter(([, v]) => v);
       return `
@@ -438,9 +474,11 @@
         <div class="stats">${stats.map(([v, l]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join("")}</div>
         ${graph}
         ${care ? `<h4>Care</h4>${care}` : ""}
+        ${vetHtml}
+        ${appts ? `<h4>Appointments</h4>${appts}` : ""}
         ${rows ? `<h4>Devices</h4>${rows}` : ""}
         ${facts.length ? `<h4>Details</h4><dl class="facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>` : ""}
-        ${pet.feed_enabled ? `<div class="actions"><button class="btn primary" data-action="feed"><ha-icon icon="mdi:food-drumstick"></ha-icon> Feed</button></div>` : ""}`;
+        ${pet.feed_enabled || pet.meals?.length ? `<div class="actions"><button class="btn primary" data-action="feed"><ha-icon icon="mdi:food-drumstick"></ha-icon> Feed</button></div>` : ""}`;
     }
 
     _graph(pet) {
@@ -468,6 +506,10 @@
         <div>Mark <b>${esc(item.name)}</b> done</div>
         <label for="mark-date">Date done</label>
         <input id="mark-date" type="date" value="${today()}" max="${today()}">
+        <label for="mark-dose">Dose (optional)</label>
+        <input id="mark-dose" value="${esc(item.dose || "")}" maxlength="50">
+        ${(item.history || []).length ? `<h4>History</h4>${[...item.history].reverse().slice(0, 5)
+          .map((h) => `<div class="hist">${esc(fmtDate(h.date, this._hass.locale?.language))}${h.dose ? ` · ${esc(h.dose)}` : ""}</div>`).join("")}` : ""}
         <div class="actions">
           <button class="btn" data-action="back">Cancel</button>
           <button class="btn primary" data-action="mark-confirm">Mark done</button>
@@ -482,23 +524,24 @@
         draft = {
           name: "", species: "Dog", breed: "", color: "", sex: "unknown", fixed: null, dob: null, adoption_date: null,
           microchip: "", notes: "", accent_color: null, weights: [], linked_rows: [], feed_enabled: false, feeder_entity: null,
-          care: structuredClone(this._data.default_care.Dog),
+          care: structuredClone(this._data.default_care.Dog), ...structuredClone(PET_DEFAULTS),
         };
       } else {
-        draft = structuredClone(pet);
+        draft = { ...structuredClone(PET_DEFAULTS), ...structuredClone(pet) };
         COMPUTED.forEach((k) => delete draft[k]);
         draft.care = draft.care.map(({ next_due, days_left, status, progress, ...c }) => c);
       }
-      this._open({ type: "edit", draft, isNew, tab: "info", careTouched: false, photo: null, error: null });
+      const vet = (this._data.vets || []).find((x) => x.id === draft.vet_id);
+      this._open({ type: "edit", draft, isNew, tab: "info", careTouched: false, photo: null, error: null, vetDraft: vet ? { ...vet } : null, vetDirty: false });
     }
 
     _editHtml() {
       const v = this._view;
       const d = v.draft;
-      const tabs = ["info", "care", "weight", "devices"]
+      const tabs = ["info", "care", "vet", "weight", "devices"]
         .map((t) => `<button class="tab ${v.tab === t ? "on" : ""}" data-action="tab" data-tab="${t}">${t[0].toUpperCase() + t.slice(1)}</button>`)
         .join("");
-      const body = { info: () => this._infoTab(d), care: () => this._careTab(d), weight: () => this._weightTab(d), devices: () => this._devicesTab(d) }[v.tab]();
+      const body = { info: () => this._infoTab(d), care: () => this._careTab(d), vet: () => this._vetTab(d), weight: () => this._weightTab(d), devices: () => this._devicesTab(d) }[v.tab]();
       return `
         <div class="dhead"><div class="info"><div class="name" style="color:inherit">${v.isNew ? "Add pet" : `Edit ${esc(d.name)}`}</div></div>
           <button class="icon-btn" data-action="close" title="Close"><ha-icon icon="mdi:close"></ha-icon></button></div>
@@ -563,7 +606,10 @@
                 <select aria-label="unit" data-care="${i}" data-cf="unit">${UNITS.map((u) => `<option ${c.interval?.unit === u ? "selected" : ""}>${u}</option>`).join("")}</select>
               </div></div>
             </div>
-            <label for="c${i}-notes">Notes</label><input id="c${i}-notes" data-care="${i}" data-cf="notes" value="${esc(c.notes || "")}">
+            <div class="two">
+              <div><label for="c${i}-dose">Dose</label><input id="c${i}-dose" data-care="${i}" data-cf="dose" value="${esc(c.dose || "")}" maxlength="50" placeholder="e.g. 25 mg"></div>
+              <div><label for="c${i}-notes">Notes</label><input id="c${i}-notes" data-care="${i}" data-cf="notes" value="${esc(c.notes || "")}"></div>
+            </div>
             <div class="actions" style="margin-top:8px;align-items:center">
               <label class="check" style="margin:0"><input type="checkbox" data-care="${i}" data-cf="show_on_card" ${c.show_on_card !== false ? "checked" : ""}> Show on card</label>
               <span class="spacer"></span>
@@ -575,6 +621,50 @@
       return `${items || `<div class="empty">No care items.</div>`}
         <button class="btn" data-action="care-add"><ha-icon icon="mdi:plus"></ha-icon> Add care item</button>
         <div class="sub" style="margin-top:8px">Leave "Repeat every" empty for one-time items. Suggestions only — follow your vet's schedule.</div>`;
+    }
+
+    _vetTab(d) {
+      const v = this._view;
+      const vets = this._data.vets || [];
+      const sel = v.vetDraft && !v.vetDraft.id ? "__new" : d.vet_id || "";
+      const vd = v.vetDraft;
+      const form = vd
+        ? `<div class="box">
+            <label for="v-name">Vet name *</label><input id="v-name" data-vf="name" value="${esc(vd.name || "")}" maxlength="80">
+            <div class="two">
+              <div><label for="v-phone">Phone</label><input id="v-phone" type="tel" data-vf="phone" value="${esc(vd.phone || "")}" maxlength="40"></div>
+              <div><label for="v-addr">Address</label><input id="v-addr" data-vf="address" value="${esc(vd.address || "")}" maxlength="200"></div>
+            </div>
+            <label for="v-notes">Notes</label><input id="v-notes" data-vf="notes" value="${esc(vd.notes || "")}">
+            ${vd.id ? `<div class="actions" style="margin-top:8px"><span class="sub">Shared by all pets using this vet.</span><span class="spacer"></span>
+              <button class="btn danger ${v.vetArmed ? "armed" : ""}" data-action="vet-del">${v.vetArmed ? "Tap again to delete" : "Delete vet"}</button></div>` : ""}
+          </div>`
+        : "";
+      const appts = d.appointments
+        .map(
+          (a, i) => `<div class="box">
+            <div class="two">
+              <div><label for="a${i}-when">Date &amp; time</label><input id="a${i}-when" type="datetime-local" data-appt="${i}" data-af="when" value="${esc(a.when || "")}"></div>
+              <div><label for="a${i}-reason">Reason</label><input id="a${i}-reason" data-appt="${i}" data-af="reason" value="${esc(a.reason || "")}" maxlength="100" placeholder="Checkup"></div>
+            </div>
+            <div style="display:flex;gap:4px;align-items:end"><div class="grow"><label for="a${i}-notes">Notes</label>
+              <input id="a${i}-notes" data-appt="${i}" data-af="notes" value="${esc(a.notes || "")}"></div>
+              <button class="icon-btn" data-action="appt-del" data-idx="${i}" title="Remove"><ha-icon icon="mdi:delete-outline"></ha-icon></button></div>
+          </div>`
+        )
+        .join("");
+      return `
+        <label for="f-vet">Vet</label>
+        <select id="f-vet" data-vetsel>
+          <option value="">None</option>
+          ${vets.map((x) => `<option value="${esc(x.id)}" ${sel === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}
+          <option value="__new" ${sel === "__new" ? "selected" : ""}>+ New vet…</option>
+        </select>
+        ${form}
+        <h4>Appointments</h4>
+        ${appts || `<div class="empty">No appointments.</div>`}
+        <button class="btn" data-action="appt-add"><ha-icon icon="mdi:plus"></ha-icon> Add appointment</button>
+        <div class="sub" style="margin-top:8px">Appointments also show in the PetKeeper calendar.</div>`;
     }
 
     _weightTab(d) {
@@ -616,9 +706,22 @@
         <div class="sub">Show any Home Assistant entity on this pet, e.g. a water fountain level.</div>
         ${rows}
         <div style="margin-top:8px"><button class="btn" data-action="row-add"><ha-icon icon="mdi:plus"></ha-icon> Add device row</button></div>
+        <h4>Location</h4>
+        ${this._field("Location entity (tracker or room sensor, optional)", "location_entity", d.location_entity, "text", 'list="entity-list"')}
         <h4>Feeding</h4>
         <label class="check"><input type="checkbox" data-f="feed_enabled" ${d.feed_enabled ? "checked" : ""}> Show Feed button</label>
-        ${this._field("Feeder (button, switch or script, optional)", "feeder_entity", d.feeder_entity, "text", 'list="feeder-list"')}`;
+        ${this._field("Feeder (button, switch or script, optional)", "feeder_entity", d.feeder_entity, "text", 'list="feeder-list"')}
+        <label>Meal times</label>
+        ${d.meals
+          .map(
+            (m, i) => `<div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
+              <input type="time" aria-label="Meal time" data-meal="${i}" value="${esc(m.time || "")}">
+              <button class="icon-btn" data-action="meal-del" data-idx="${i}" title="Remove"><ha-icon icon="mdi:delete-outline"></ha-icon></button></div>`
+          )
+          .join("")}
+        <button class="btn" data-action="meal-add"><ha-icon icon="mdi:plus"></ha-icon> Add meal time</button>
+        <label class="check"><input type="checkbox" data-f="auto_feed" ${d.auto_feed ? "checked" : ""} ${d.feeder_entity ? "" : "disabled"}> Press the feeder automatically at meal times</label>
+        <div class="sub">"Meal missed" turns on 60 minutes after a meal time if nobody pressed Feed.</div>`;
     }
 
     _onInput(e) {
@@ -636,7 +739,8 @@
           .catch(() => this._toast("Could not read that image"));
       } else if (t.dataset.f) {
         const key = t.dataset.f;
-        d[key] = ["dob", "adoption_date", "feeder_entity"].includes(key) ? val || null : val;
+        d[key] = ["dob", "adoption_date", "feeder_entity", "location_entity"].includes(key) ? val || null : val;
+        if (key === "feeder_entity" && e.type === "change") this._renderDialog(true); // enables auto-feed
         if (key === "species" && v.isNew && !v.careTouched && e.type === "change") {
           d.care = structuredClone(this._data.default_care[val] || this._data.default_care.Other);
         }
@@ -649,6 +753,20 @@
           const unit = f === "unit" ? val : c.interval?.unit || this.shadowRoot.querySelector(`[data-care="${t.dataset.care}"][data-cf="unit"]`).value;
           c.interval = n > 0 ? { n, unit } : null;
         } else c[f] = f === "last_done" ? val || null : val;
+      } else if (t.dataset.vetsel !== undefined && e.type === "change") {
+        const vet = (this._data.vets || []).find((x) => x.id === val);
+        d.vet_id = vet ? vet.id : null;
+        v.vetDraft = val === "__new" ? { name: "", phone: "", address: "", notes: "" } : vet ? { ...vet } : null;
+        v.vetDirty = val === "__new";
+        v.vetArmed = false;
+        this._renderDialog(true);
+      } else if (t.dataset.vf) {
+        v.vetDraft[t.dataset.vf] = val;
+        v.vetDirty = true;
+      } else if (t.dataset.appt) {
+        d.appointments[+t.dataset.appt][t.dataset.af] = val;
+      } else if (t.dataset.meal) {
+        d.meals[+t.dataset.meal].time = val;
       } else if (t.dataset.row) {
         d.linked_rows[+t.dataset.row][t.dataset.rf] = val.trim();
       }
@@ -676,7 +794,8 @@
             return this._open({ type: "detail", petId: v.petId });
           case "mark-confirm": {
             const date = this.shadowRoot.getElementById("mark-date").value || today();
-            await this._hass.callService("petkeeper", "mark_done", { pet: v.petId, care_item: v.careId, date });
+            const dose = this.shadowRoot.getElementById("mark-dose").value.trim();
+            await this._hass.callService("petkeeper", "mark_done", { pet: v.petId, care_item: v.careId, date, ...(dose ? { dose } : {}) });
             return this._open({ type: "detail", petId: v.petId });
           }
           case "feed":
@@ -709,6 +828,28 @@
           }
           case "weight-del":
             v.draft.weights.splice(+el.dataset.idx, 1);
+            return this._renderDialog(true);
+          case "appt-add":
+            v.draft.appointments.push({ when: `${today()}T09:00`, reason: "", notes: "" });
+            return this._renderDialog(true);
+          case "appt-del":
+            v.draft.appointments.splice(+el.dataset.idx, 1);
+            return this._renderDialog(true);
+          case "meal-add":
+            v.draft.meals.push({ time: v.draft.meals.length ? "18:00" : "07:00" });
+            return this._renderDialog(true);
+          case "meal-del":
+            v.draft.meals.splice(+el.dataset.idx, 1);
+            return this._renderDialog(true);
+          case "vet-del":
+            if (!v.vetArmed) {
+              v.vetArmed = true;
+              return this._renderDialog(true);
+            }
+            await this._hass.callWS({ type: "petkeeper/vet/delete", vet_id: v.vetDraft.id });
+            v.draft.vet_id = null;
+            v.vetDraft = null;
+            v.vetArmed = false;
             return this._renderDialog(true);
           case "row-add":
             v.draft.linked_rows.push({ label: "", entity_id: "" });
@@ -747,7 +888,20 @@
       v.error = null;
       v.saving = true;
       this._renderDialog(true);
-      const pet = { ...v.draft, linked_rows: v.draft.linked_rows.filter((r) => r.label || r.entity_id) };
+      if (v.vetDraft && v.vetDirty) {
+        if (v.vetDraft.name.trim()) {
+          const { id: vetId } = await this._hass.callWS({ type: "petkeeper/vet/save", vet: v.vetDraft });
+          v.vetDraft.id = vetId;
+          v.draft.vet_id = vetId;
+        } else if (!v.vetDraft.id) v.draft.vet_id = null;
+        v.vetDirty = false;
+      }
+      const pet = {
+        ...v.draft,
+        linked_rows: v.draft.linked_rows.filter((r) => r.label || r.entity_id),
+        meals: v.draft.meals.filter((m) => m.time),
+        appointments: v.draft.appointments.filter((a) => a.when),
+      };
       const { id } = await this._hass.callWS({ type: "petkeeper/pet/save", pet });
       if (v.photo) {
         v.draft.id = id;

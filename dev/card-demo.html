@@ -62,7 +62,16 @@
     const top = shown[0];
     const age = pet.dob ? Math.round(((t - new Date(`${pet.dob}T12:00:00`)) / 864e5 / 365.25) * 10) / 10 : null;
     const birthday = !!pet.dob && pet.dob.slice(5) === daysAgo(0).slice(5);
-    return { ...pet, care, age, birthday, status: top?.status || "ok", progress: top?.progress || 0, days_left: top ? top.days_left : null,
+    const now = new Date();
+    const at = (hhmm, addDays = 0) => { const d = new Date(now); d.setDate(d.getDate() + addDays); const [h, m] = hhmm.split(":"); d.setHours(+h, +m, 0, 0); return d; };
+    const times = (pet.meals || []).map((m) => m.time).sort();
+    const past = times.map((t) => at(t)).filter((d) => d <= now);
+    const fut = times.map((t) => at(t)).filter((d) => d > now);
+    const fed = pet.last_fed ? new Date(pet.last_fed) : null;
+    const cur = past.at(-1);
+    const meal_missed = !!cur && now - cur >= 3600e3 && (!fed || fed < new Date(cur - 3600e3));
+    const next_meal = times.length ? (fut[0] || at(times[0], 1)).toISOString() : null;
+    return { ...pet, care, age, birthday, meal_missed, next_meal, status: top?.status || "ok", progress: top?.progress || 0, days_left: top ? top.days_left : null,
       attention: shown.filter((c) => c.status !== "ok").map((c) => ({ name: c.name, status: c.status })) };
   }
 
@@ -75,10 +84,14 @@
       dob: daysAgo(365 * 4), adoption_date: null, microchip: "985112003456789", notes: "Allergic to chicken.", accent_color: null,
       photo: "thor.jpg", photo_entity: "image.thor_photo",
       weights: [{ date: daysAgo(120), value: 30.2 }, { date: daysAgo(60), value: 31.0 }, { date: daysAgo(5), value: 30.6 }],
-      care: [item("Nexgard", "med", daysAgo(26), 1, "months"), item("Nail Trim", "grooming", daysAgo(10), 4, "weeks"),
+      care: [item("Nexgard", "med", daysAgo(26), 1, "months", { dose: "1 chew (68 mg)", history: [{ date: daysAgo(56), dose: "1 chew" }, { date: daysAgo(26), dose: "1 chew (68 mg)" }] }),
+             item("Nail Trim", "grooming", daysAgo(10), 4, "weeks"),
              item("Rabies", "vaccine", daysAgo(400), 1, "years"), item("Bath", "grooming", null, 4, "weeks", { show_on_card: false })],
       linked_rows: [{ label: "Water", entity_id: "sensor.fountain_level" }, { label: "Missing", entity_id: "sensor.gone" }],
-      feed_enabled: true, feeder_entity: "button.feeder", last_fed: new Date(Date.now() - 3 * 3600e3).toISOString() },
+      feed_enabled: true, feeder_entity: "button.feeder", last_fed: new Date(Date.now() - 20 * 3600e3).toISOString(),
+      meals: [{ id: "m1", time: "00:00" }, { id: "m2", time: "23:59" }], auto_feed: false, vet_id: "vet000000001",
+      appointments: [{ id: "a1", when: `${daysAgo(-5)}T09:30`, reason: "Annual checkup <b>", notes: "Bring stool sample" }],
+      location_entity: "sensor.thor_room" },
     { id: "luna00000001", name: "Luna", species: "Cat", breed: "Tabby", color: "", sex: "female", fixed: true, dob: daysAgo(365 * 2 + 30),
       accent_color: "#ff80ab", photo: "luna.jpg", photo_entity: "image.luna_photo", weights: [{ date: daysAgo(3), value: 4.1 }],
       care: [item("Flea", "med", daysAgo(15), 1, "months"), item("FVRCP", "vaccine", daysAgo(200), 1, "years")],
@@ -92,6 +105,7 @@
       care: [item("Nail Trim", "grooming", daysAgo(5), 4, "weeks")],
       linked_rows: [], feed_enabled: false, feeder_entity: null, last_fed: null, microchip: "", notes: "", adoption_date: null },
   ];
+  let vets = [{ id: "vet000000001", name: "Valley Vet Clinic", phone: "(555) 010-0100", address: "1 Main St, Springfield", notes: "" }];
   const species = ["Dog", "Cat", "Rabbit", "Bird", "Fish", "Reptile", "Hedgehog"];
   const defaults = {
     Dog: [item("Nail Trim", "grooming", null, 4, "weeks"), item("Bath", "grooming", null, 4, "weeks"), item("Flea/Tick", "med", null, 1, "months"),
@@ -102,7 +116,7 @@
 
   const params = new URLSearchParams(location.search);
   const listeners = new Set();
-  const push = () => listeners.forEach((cb) => cb({ pets: pets.map(enrich), species, default_care: defaults }));
+  const push = () => listeners.forEach((cb) => cb({ pets: pets.map(enrich), species, default_care: defaults, vets }));
   const toast = (m) => { const t = document.getElementById("toast"); t.textContent = m; t.style.display = "block"; setTimeout(() => (t.style.display = "none"), 2500); };
   document.addEventListener("hass-notification", (e) => toast(e.detail.message));
   document.addEventListener("hass-more-info", (e) => toast(`more-info: ${e.detail.entityId}`));
@@ -113,6 +127,7 @@
     locale: { language: "en" },
     states: {
       "sensor.fountain_level": { entity_id: "sensor.fountain_level", state: "62", attributes: { unit_of_measurement: "%" } },
+      "sensor.thor_room": { entity_id: "sensor.thor_room", state: "Kitchen", attributes: {} },
       "button.feeder": { entity_id: "button.feeder", state: "unknown", attributes: {} },
       "image.thor_photo": { state: "x", attributes: { entity_picture: avatar("🐶", "#5d4037") } },
       "image.luna_photo": { state: "x", attributes: { entity_picture: avatar("🐱", "#455a64") } },
@@ -133,6 +148,19 @@
         push();
         return { id: p.id };
       }
+      if (msg.type === "petkeeper/vet/save") {
+        const v = msg.vet;
+        if (!v.name?.trim()) throw new Error("required key not provided @ data['name']");
+        if (!v.id) { v.id = Math.random().toString(16).slice(2, 14); vets.push(v); } else vets = vets.map((x) => (x.id === v.id ? v : x));
+        push();
+        return { id: v.id };
+      }
+      if (msg.type === "petkeeper/vet/delete") {
+        vets = vets.filter((x) => x.id !== msg.vet_id);
+        pets.forEach((p) => { if (p.vet_id === msg.vet_id) p.vet_id = null; });
+        push();
+        return null;
+      }
       if (msg.type === "petkeeper/pet/delete") { pets = pets.filter((x) => x.id !== msg.pet_id); push(); return null; }
       if (msg.type === "petkeeper/photo/upload") {
         const p = pets.find((x) => x.id === msg.pet_id);
@@ -144,7 +172,11 @@
     callService: async (domain, service, data) => {
       console.log("callService", domain, service, data);
       const p = pets.find((x) => x.id === data.pet);
-      if (service === "mark_done") p.care.find((c) => c.id === data.care_item).last_done = data.date;
+      if (service === "mark_done") {
+        const c = p.care.find((x) => x.id === data.care_item);
+        c.last_done = data.date;
+        c.history = [...(c.history || []), { date: data.date, dose: data.dose ?? c.dose ?? "" }];
+      }
       if (service === "feed") p.last_fed = new Date().toISOString();
       push();
     },
