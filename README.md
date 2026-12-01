@@ -53,9 +53,11 @@ Each item is **on time**, **due soon** (within 7 days by default) or **overdue**
 - Optional auto-feed: PetKeeper presses the pet's feeder button/switch/script at each meal time
 - Records who fed the pet (your Home Assistant user name, or "Auto-feed")
 
-### Food stock
-- Track how much food is left (any unit: g, cups, cans) and a portion per meal
-- Each Feed takes the nearest meal's portion; sensors show food left and **days left**, so you can
+### Food stock (shared)
+- Create foods (e.g. "Kibble", "Cat food") with how much is left, in any unit (g, cups, cans), and
+  pick one per pet — pets on the same food **share its stock**; change it anywhere and it changes for all
+- Give each meal a portion; each Feed takes the nearest meal's portion from that pet's food
+- `sensor.<food>_left` and `sensor.<food>_days_left` (days counts every pet eating it), so you can
   automate a "buy food" reminder; `petkeeper.add_food` refills
 
 ### Vet contacts & appointments
@@ -171,7 +173,7 @@ Each pet becomes a device. Example for a pet named Thor with a care item "NexGar
 | `binary_sensor.thor_meal_missed` | On when a meal was missed (only with meal times) |
 | `sensor.thor_location` | State of the linked tracker (only when linked) |
 | `calendar.petkeeper` | All pets' vet appointments and care due dates (appointments editable) |
-| `sensor.thor_food_left` / `sensor.thor_food_days_left` | Food stock and days it lasts (only when tracked) |
+| `sensor.kibble_left` / `sensor.kibble_days_left` | Per shared food: stock and days it lasts for all pets on it |
 | `binary_sensor.thor_weight_out_of_range` | On when weight is outside the goal (only with a goal) |
 
 Entities appear and disappear as you add or remove pets and care items — no restart.
@@ -182,7 +184,7 @@ Entities appear and disappear as you add or remove pets and care items — no re
 |---|---|
 | `petkeeper.mark_done` | `entity_id` (one or more `_due` sensors) **or** `pet` + `care_item`; optional `date` (default today), optional `dose` (default the item's dose) |
 | `petkeeper.feed` | `pet`; presses the feeder if set, records last fed and who, takes the meal portion from stock |
-| `petkeeper.add_food` | `pet`, `amount` (in the pet's food unit; negative to remove) |
+| `petkeeper.add_food` | `food` (name) **or** `pet` (refills that pet's food), `amount` (in the food's unit; negative to remove) |
 | `petkeeper.log_weight` | `pet`, `weight`, optional `unit` (`kg`/`lb`, default your unit system), optional `date` |
 
 ## Care reminders blueprint

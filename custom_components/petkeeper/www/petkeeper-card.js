@@ -15,7 +15,7 @@
   const COMPUTED = ["status", "progress", "days_left", "attention", "age", "birthday", "photo_entity", "next_meal", "meal_missed", "weight_trend", "weight_status", "food_days_left"];
   const PET_DEFAULTS = {
     meals: [], auto_feed: false, vet_id: null, appointments: [], location_entity: null,
-    meal_grace_min: 60, food_stock: null, food_unit: "g", weight_min: null, weight_max: null,
+    meal_grace_min: 60, food_id: null, weight_min: null, weight_max: null,
   };
   const FOOD_LOW_DAYS = 3;
 
@@ -107,6 +107,7 @@
     .dhead { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
     .dhead .info { flex: 1; }
     .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; margin-bottom: 12px; }
+    .dlg .sub { white-space: normal; }
     .loc { font-size: .8em; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     a { color: var(--primary-color, #03a9f4); }
     .hist { font-size: .85em; color: var(--secondary-text-color); }
@@ -246,6 +247,10 @@
       const st = pet.location_entity && this._hass?.states[pet.location_entity];
       if (!st || ["unknown", "unavailable"].includes(st.state)) return null;
       return { home: "Home", not_home: "Away" }[st.state] || st.state;
+    }
+
+    _food(pet) {
+      return pet.food_id ? (this._data?.foods || []).find((f) => f.id === pet.food_id) : null;
     }
 
     _vet(pet) {
@@ -435,7 +440,7 @@
           { low: "Weight · below goal", high: "Weight · above goal" }[pet.weight_status] || "Weight (30d)",
         ],
         [ago(pet.last_fed), pet.last_fed_by ? `Last fed · ${pet.last_fed_by}` : "Last fed"],
-        ...(pet.food_stock != null ? [[pet.food_days_left != null ? `${pet.food_days_left} d` : `${pet.food_stock} ${pet.food_unit || ""}`, `Food left · ${pet.food_stock} ${pet.food_unit || ""}`]] : []),
+        ...((f) => (f && f.stock != null ? [[pet.food_days_left != null ? `${pet.food_days_left} d` : `${f.stock} ${f.unit || ""}`, `${f.name} · ${f.stock} ${f.unit || ""}`]] : []))(this._food(pet)),
         ...(pet.next_meal ? [[this._time(pet.next_meal), pet.meal_missed ? "Meal missed!" : "Next meal"]] : []),
       ];
       const graph = this._config.show_weight_graph && pet.weights.length > 1 ? this._graph(pet) : "";
@@ -548,7 +553,8 @@
         draft.care = draft.care.map(({ next_due, days_left, status, progress, ...c }) => c);
       }
       const vet = (this._data.vets || []).find((x) => x.id === draft.vet_id);
-      this._open({ type: "edit", draft, isNew, tab: "info", careTouched: false, photo: null, error: null, vetDraft: vet ? { ...vet } : null, vetDirty: false });
+      this._open({ type: "edit", draft, isNew, tab: "info", careTouched: false, photo: null, error: null, vetDraft: vet ? { ...vet } : null, vetDirty: false,
+        foodDraft: (this._data.foods || []).find((f) => f.id === draft.food_id) ? { ...(this._data.foods || []).find((f) => f.id === draft.food_id) } : null, foodDirty: false });
     }
 
     _editHtml() {
@@ -738,7 +744,7 @@
           .map(
             (m, i) => `<div style="display:flex;gap:4px;align-items:center;margin-bottom:4px">
               <input type="time" aria-label="Meal time" data-meal="${i}" value="${esc(m.time || "")}">
-              <input type="number" min="0" step="any" inputmode="decimal" aria-label="Portion" placeholder="Portion (${esc(d.food_unit || "g")})" data-portion="${i}" value="${esc(m.portion ?? "")}">
+              <input type="number" min="0" step="any" inputmode="decimal" aria-label="Portion" placeholder="Portion (${esc(this._view.foodDraft?.unit || "g")})" data-portion="${i}" value="${esc(m.portion ?? "")}">
               <button class="icon-btn" data-action="meal-del" data-idx="${i}" title="Remove"><ha-icon icon="mdi:delete-outline"></ha-icon></button></div>`
           )
           .join("")}
@@ -746,12 +752,39 @@
         <label class="check"><input type="checkbox" data-f="auto_feed" ${d.auto_feed ? "checked" : ""} ${d.feeder_entity ? "" : "disabled"}> Press the feeder automatically at meal times</label>
         ${this._field("Meal missed after (minutes)", "meal_grace_min", d.meal_grace_min ?? 60, "number", 'min="5" max="720" step="5"')}
         <div class="sub">"Meal missed" turns on this long after a meal time if nobody pressed Feed.</div>
-        <h4>Food stock (optional)</h4>
-        <div class="two">
-          <div>${this._field("Food left", "food_stock", d.food_stock ?? "", "number", 'min="0" step="any" inputmode="decimal" placeholder="Not tracked"')}</div>
-          <div>${this._field("Unit", "food_unit", d.food_unit || "g", "text", 'maxlength="20" placeholder="g, cups, cans"')}</div>
-        </div>
-        <div class="sub">Each Feed takes the nearest meal's portion from the stock. Set it again when you buy food.</div>`;
+        ${this._foodSection(d)}`;
+    }
+
+    _foodSection(d) {
+      const v = this._view;
+      const foods = this._data.foods || [];
+      const fd = v.foodDraft;
+      const sel = fd && !fd.id ? "__new" : d.food_id || "";
+      const sharers = fd?.id ? this._data.pets.filter((p) => p.food_id === fd.id && p.id !== d.id).map((p) => p.name) : [];
+      const form = fd
+        ? `<div class="box">
+            <label for="fd-name">Food name *</label><input id="fd-name" data-ff="name" value="${esc(fd.name || "")}" maxlength="60" placeholder="Kibble">
+            <div class="two">
+              <div><label for="fd-stock">Food left</label><input id="fd-stock" type="number" min="0" step="any" inputmode="decimal" data-ff="stock" value="${esc(fd.stock ?? "")}" placeholder="Not tracked"></div>
+              <div><label for="fd-unit">Unit</label><input id="fd-unit" data-ff="unit" value="${esc(fd.unit || "g")}" maxlength="20" placeholder="g, cups, cans"></div>
+            </div>
+            <div class="actions" style="margin-top:8px;align-items:center">
+              <span class="sub">${sharers.length ? `Also used by ${esc(sharers.join(", "))} — changes apply to all.` : "Shared: other pets can pick this food too."}</span>
+              <span class="spacer"></span>
+              ${fd.id ? `<button class="btn danger ${v.foodArmed ? "armed" : ""}" data-action="food-del">${v.foodArmed ? "Tap again to delete" : "Delete food"}</button>` : ""}
+            </div>
+          </div>`
+        : "";
+      return `
+        <h4>Food (optional)</h4>
+        <label for="f-food">Food</label>
+        <select id="f-food" data-foodsel>
+          <option value="">Not tracked</option>
+          ${foods.map((f) => `<option value="${esc(f.id)}" ${sel === f.id ? "selected" : ""}>${esc(f.name)}</option>`).join("")}
+          <option value="__new" ${sel === "__new" ? "selected" : ""}>+ New food…</option>
+        </select>
+        ${form}
+        <div class="sub">Each Feed takes the nearest meal's portion from this food. Pets on the same food share its stock.</div>`;
     }
 
     _onInput(e) {
@@ -769,8 +802,7 @@
           .catch(() => this._toast("Could not read that image"));
       } else if (t.dataset.f) {
         const key = t.dataset.f;
-        if (key === "food_stock") d[key] = val === "" ? null : parseFloat(val);
-        else if (key === "meal_grace_min") d[key] = parseInt(val, 10) || 60;
+        if (key === "meal_grace_min") d[key] = parseInt(val, 10) || 60;
         else d[key] = ["dob", "adoption_date", "feeder_entity", "location_entity"].includes(key) ? val || null : val;
         if (key === "feeder_entity" && e.type === "change") this._renderDialog(true); // enables auto-feed
         if (key === "species" && v.isNew && !v.careTouched && e.type === "change") {
@@ -792,6 +824,16 @@
         v.vetDirty = val === "__new";
         v.vetArmed = false;
         this._renderDialog(true);
+      } else if (t.dataset.foodsel !== undefined && e.type === "change") {
+        const food = (this._data.foods || []).find((x) => x.id === val);
+        d.food_id = food ? food.id : null;
+        v.foodDraft = val === "__new" ? { name: "", stock: null, unit: "g" } : food ? { ...food } : null;
+        v.foodDirty = val === "__new";
+        v.foodArmed = false;
+        this._renderDialog(true);
+      } else if (t.dataset.ff) {
+        v.foodDraft[t.dataset.ff] = t.dataset.ff === "stock" ? (val === "" ? null : parseFloat(val)) : val;
+        v.foodDirty = true;
       } else if (t.dataset.vf) {
         v.vetDraft[t.dataset.vf] = val;
         v.vetDirty = true;
@@ -878,6 +920,16 @@
           case "meal-del":
             v.draft.meals.splice(+el.dataset.idx, 1);
             return this._renderDialog(true);
+          case "food-del":
+            if (!v.foodArmed) {
+              v.foodArmed = true;
+              return this._renderDialog(true);
+            }
+            await this._hass.callWS({ type: "petkeeper/food/delete", food_id: v.foodDraft.id });
+            v.draft.food_id = null;
+            v.foodDraft = null;
+            v.foodArmed = false;
+            return this._renderDialog(true);
           case "vet-del":
             if (!v.vetArmed) {
               v.vetArmed = true;
@@ -925,6 +977,14 @@
       v.error = null;
       v.saving = true;
       this._renderDialog(true);
+      if (v.foodDraft && v.foodDirty) {
+        if (v.foodDraft.name.trim()) {
+          const { id: foodId } = await this._hass.callWS({ type: "petkeeper/food/save", food: v.foodDraft });
+          v.foodDraft.id = foodId;
+          v.draft.food_id = foodId;
+        } else if (!v.foodDraft.id) v.draft.food_id = null;
+        v.foodDirty = false;
+      }
       if (v.vetDraft && v.vetDirty) {
         if (v.vetDraft.name.trim()) {
           const { id: vetId } = await this._hass.callWS({ type: "petkeeper/vet/save", vet: v.vetDraft });

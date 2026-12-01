@@ -78,8 +78,10 @@
     const wv = w.at(-1)?.value;
     const weight_status = wv == null || (pet.weight_min == null && pet.weight_max == null) ? null
       : pet.weight_min != null && wv < pet.weight_min ? "low" : pet.weight_max != null && wv > pet.weight_max ? "high" : "ok";
-    const daily = (pet.meals || []).reduce((a, m) => a + (m.portion || 0), 0);
-    const food_days_left = pet.food_stock != null && daily > 0 ? Math.round((pet.food_stock / daily) * 10) / 10 : null;
+    const food = foods.find((f) => f.id === pet.food_id);
+    const daily = pets.filter((p) => p.food_id && p.food_id === pet.food_id)
+      .reduce((a, p) => a + (p.meals || []).reduce((b, m) => b + (m.portion || 0), 0), 0);
+    const food_days_left = food?.stock != null && daily > 0 ? Math.round((food.stock / daily) * 10) / 10 : null;
     const next_meal = times.length ? (fut[0] || at(times[0], 1)).toISOString() : null;
     return { ...pet, care, age, birthday, meal_missed, next_meal, weight_trend, weight_status, food_days_left, status: top?.status || "ok", progress: top?.progress || 0, days_left: top ? top.days_left : null,
       attention: shown.filter((c) => c.status !== "ok").map((c) => ({ name: c.name, status: c.status })) };
@@ -100,7 +102,7 @@
       linked_rows: [{ label: "Water", entity_id: "sensor.fountain_level" }, { label: "Missing", entity_id: "sensor.gone" }],
       feed_enabled: true, feeder_entity: "button.feeder", last_fed: new Date(Date.now() - 20 * 3600e3).toISOString(),
       meals: [{ id: "m1", time: "00:00", portion: 200 }, { id: "m2", time: "23:59", portion: 250 }], auto_feed: false, vet_id: "vet000000001",
-      meal_grace_min: 60, food_stock: 1100, food_unit: "g", weight_min: 28, weight_max: 30.5, last_fed_by: "Ryan",
+      meal_grace_min: 60, food_id: "food00000001", weight_min: 28, weight_max: 30.5, last_fed_by: "Ryan",
       appointments: [{ id: "a1", when: `${daysAgo(-5)}T09:30`, reason: "Annual checkup <b>", notes: "Bring stool sample" }],
       location_entity: "sensor.thor_room" },
     { id: "luna00000001", name: "Luna", species: "Cat", breed: "Tabby", color: "", sex: "female", fixed: true, dob: daysAgo(365 * 2 + 30),
@@ -116,6 +118,7 @@
       care: [item("Nail Trim", "grooming", daysAgo(5), 4, "weeks")],
       linked_rows: [], feed_enabled: false, feeder_entity: null, last_fed: null, microchip: "", notes: "", adoption_date: null },
   ];
+  let foods = [{ id: "food00000001", name: "Kibble", stock: 1100, unit: "g" }];
   let vets = [{ id: "vet000000001", name: "Valley Vet Clinic", phone: "(555) 010-0100", address: "1 Main St, Springfield", notes: "" }];
   const species = ["Dog", "Cat", "Rabbit", "Bird", "Fish", "Reptile", "Hedgehog"];
   const defaults = {
@@ -127,7 +130,7 @@
 
   const params = new URLSearchParams(location.search);
   const listeners = new Set();
-  const push = () => listeners.forEach((cb) => cb({ pets: pets.map(enrich), species, default_care: defaults, vets }));
+  const push = () => listeners.forEach((cb) => cb({ pets: pets.map(enrich), species, default_care: defaults, vets, foods }));
   const toast = (m) => { const t = document.getElementById("toast"); t.textContent = m; t.style.display = "block"; setTimeout(() => (t.style.display = "none"), 2500); };
   document.addEventListener("hass-notification", (e) => toast(e.detail.message));
   document.addEventListener("hass-more-info", (e) => toast(`more-info: ${e.detail.entityId}`));
@@ -158,6 +161,19 @@
         if (!species.includes(p.species)) species.push(p.species);
         push();
         return { id: p.id };
+      }
+      if (msg.type === "petkeeper/food/save") {
+        const f = msg.food;
+        if (!f.name?.trim()) throw new Error("required key not provided @ data['name']");
+        if (!f.id) { f.id = Math.random().toString(16).slice(2, 14); foods.push(f); } else foods = foods.map((x) => (x.id === f.id ? f : x));
+        push();
+        return { id: f.id };
+      }
+      if (msg.type === "petkeeper/food/delete") {
+        foods = foods.filter((x) => x.id !== msg.food_id);
+        pets.forEach((p) => { if (p.food_id === msg.food_id) p.food_id = null; });
+        push();
+        return null;
       }
       if (msg.type === "petkeeper/vet/save") {
         const v = msg.vet;
@@ -192,7 +208,8 @@
         p.last_fed = new Date().toISOString();
         p.last_fed_by = "Ryan";
         const portion = (p.meals || [])[0]?.portion;
-        if (p.food_stock != null && portion) p.food_stock = Math.max(0, p.food_stock - portion);
+        const f = foods.find((x) => x.id === p.food_id);
+        if (f?.stock != null && portion) f.stock = Math.max(0, f.stock - portion);
       }
       push();
     },
