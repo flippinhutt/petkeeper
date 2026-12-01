@@ -12,7 +12,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from . import PetKeeperConfigEntry
-from .entity import CareEntity, PetEntity, async_sync_entities
+from .entity import CareEntity, FoodEntity, PetEntity, async_sync_entities
 from .models import (
     age_years,
     food_days_left,
@@ -38,11 +38,15 @@ async def async_setup_entry(
             yield NextMealSensor(data, pet, "next_meal")
         if pet.get("location_entity"):
             yield LocationSensor(data, pet, "location")
-        if pet.get("food_stock") is not None:
-            yield FoodLeftSensor(data, pet, "food_left")
-            yield FoodDaysLeftSensor(data, pet, "food_days_left")
 
-    async_sync_entities(hass, entry, entry.runtime_data, async_add_entities, build, "sensor")
+    def shared(data: PetData):
+        for food in data.foods:
+            yield FoodLeftSensor(data, food, "food_left")
+            yield FoodDaysLeftSensor(data, food, "food_days_left")
+
+    async_sync_entities(
+        hass, entry, entry.runtime_data, async_add_entities, build, "sensor", shared
+    )
 
 
 class AgeSensor(PetEntity, SensorEntity):
@@ -175,25 +179,27 @@ class LocationSensor(PetEntity, SensorEntity):
         return {"source": self._tracked}
 
 
-class FoodLeftSensor(PetEntity, SensorEntity):
-    _attr_translation_key = "food_left"
+class FoodLeftSensor(FoodEntity, SensorEntity):
     _attr_icon = "mdi:food-variant"
     _attr_state_class = SensorStateClass.MEASUREMENT
 
     @property
     def native_value(self) -> float | None:
-        return self.pet.get("food_stock")
+        return self.food.get("stock")
 
     @property
     def native_unit_of_measurement(self) -> str | None:
-        return self.pet.get("food_unit", "g") or None  # pets saved before v0.4 have no unit
+        return self.food.get("unit") or None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        return {"pets": [p["name"] for p in self._data.pets if p.get("food_id") == self._food_id]}
 
 
-class FoodDaysLeftSensor(PetEntity, SensorEntity):
-    _attr_translation_key = "food_days_left"
+class FoodDaysLeftSensor(FoodEntity, SensorEntity):
     _attr_icon = "mdi:calendar-end"
     _attr_native_unit_of_measurement = UnitOfTime.DAYS
 
     @property
     def native_value(self) -> float | None:
-        return food_days_left(self.pet)
+        return food_days_left(self.food, self._data.pets)

@@ -82,15 +82,19 @@
     },
     "add_food": {
       "name": "Add food",
-      "description": "Add food to a pet's stock (use a negative amount to remove), in the pet's food unit.",
+      "description": "Add to a shared food's stock (negative to remove), in that food's unit.",
       "fields": {
         "pet": {
           "name": "Pet",
-          "description": "Pet name."
+          "description": "Refill the food this pet eats."
+        },
+        "food": {
+          "name": "Food",
+          "description": "Food name (instead of pet)."
         },
         "amount": {
           "name": "Amount",
-          "description": "Amount to add, in the pet's food unit."
+          "description": "Amount to add, in the food's unit."
         }
       }
     }
@@ -116,10 +120,10 @@
         "name": "Location"
       },
       "food_left": {
-        "name": "Food left"
+        "name": "{food} left"
       },
       "food_days_left": {
-        "name": "Food days left"
+        "name": "{food} days left"
       }
     },
     "binary_sensor": {

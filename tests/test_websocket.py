@@ -132,3 +132,28 @@ async def test_vets(hass, hass_storage, freezer, hass_ws_client, hass_read_only_
     ro = await ws(hass, hass_ws_client, hass_read_only_access_token)
     await ro.send_json_auto_id({"type": "petkeeper/vet/save", "vet": {"name": "X"}})
     assert (await ro.receive_json())["error"]["code"] == "unauthorized"
+
+
+async def test_foods(hass, hass_storage, freezer, hass_ws_client):
+    data = await setup(hass, hass_storage, freezer, freeze=False)
+    client = await ws(hass, hass_ws_client)
+    await client.send_json_auto_id({"type": "petkeeper/food/save", "food": {"name": "Kibble", "stock": 1000}})
+    food_id = (await client.receive_json())["result"]["id"]
+    meals = [{"time": "07:00", "portion": 250}]
+    await client.send_json_auto_id({"type": "petkeeper/pet/save", "pet": thor(food_id=food_id, meals=meals)})
+    assert (await client.receive_json())["success"]
+
+    await client.send_json_auto_id({"type": "petkeeper/subscribe"})
+    await client.receive_json()
+    event = (await client.receive_json())["event"]
+    assert event["foods"] == [{"id": food_id, "name": "Kibble", "stock": 1000.0, "unit": "g"}]
+    assert event["pets"][0]["food_days_left"] == 4.0
+
+    await client.send_json_auto_id({"type": "petkeeper/pet/save", "pet": thor(food_id="nope")})
+    assert (await client.receive_json())["error"]["code"] == "invalid_format"
+
+    await client.send_json_auto_id({"type": "petkeeper/food/delete", "food_id": food_id})
+    pushed = (await client.receive_json())["event"]
+    assert pushed["foods"] == [] and pushed["pets"][0]["food_id"] is None
+    assert (await client.receive_json())["success"]
+    assert data.foods == []

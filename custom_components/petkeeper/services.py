@@ -27,7 +27,8 @@ MARK_DONE_SCHEMA = vol.Schema(
 FEED_SCHEMA = vol.Schema({vol.Required("pet"): cv.string})
 ADD_FOOD_SCHEMA = vol.Schema(
     {
-        vol.Required("pet"): cv.string,
+        vol.Exclusive("pet", "target"): cv.string,
+        vol.Exclusive("food", "target"): cv.string,
         vol.Required("amount"): vol.All(vol.Coerce(float), vol.Range(min=-100000, max=100000)),
     }
 )
@@ -61,8 +62,9 @@ async def async_feed(hass: HomeAssistant, store: PetData, pet: dict, by: str = "
     pet["last_fed"] = dt_util.utcnow().isoformat()
     pet["last_fed_by"] = by
     meal = nearest_meal(pet.get("meals") or [], dt_util.now())
-    if pet.get("food_stock") is not None and meal and meal.get("portion"):
-        pet["food_stock"] = round(max(0.0, pet["food_stock"] - meal["portion"]), 2)
+    food = store.food(pet.get("food_id") or "")
+    if food and food.get("stock") is not None and meal and meal.get("portion"):
+        food["stock"] = round(max(0.0, food["stock"] - meal["portion"]), 2)
     await store.async_save()
 
 
@@ -117,8 +119,15 @@ def async_register_services(hass: HomeAssistant) -> None:
 
     async def add_food(call: ServiceCall) -> None:
         store = data()
-        found = pet(store, call.data["pet"])
-        found["food_stock"] = round(max(0.0, (found.get("food_stock") or 0) + call.data["amount"]), 2)
+        if "food" in call.data:
+            food = store.find_food(call.data["food"])
+        elif "pet" in call.data:
+            food = store.food(pet(store, call.data["pet"]).get("food_id") or "")
+        else:
+            raise ServiceValidationError("Give pet or food")
+        if food is None:
+            raise ServiceValidationError("No such food (or the pet has no food set)")
+        food["stock"] = round(max(0.0, (food.get("stock") or 0) + call.data["amount"]), 2)
         await store.async_save()
 
     async def log_weight(call: ServiceCall) -> None:

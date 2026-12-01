@@ -155,12 +155,12 @@ def daily_portion(meals: list[dict]) -> float:
     return sum(m.get("portion") or 0 for m in meals)
 
 
-def food_days_left(pet: dict) -> float | None:
-    """Days of food left at the current daily portion, or None when not tracked."""
-    stock, daily = pet.get("food_stock"), daily_portion(pet.get("meals") or [])
-    if stock is None or daily <= 0:
+def food_days_left(food: dict | None, pets: list[dict]) -> float | None:
+    """Days a shared food lasts at the combined daily portions of every pet eating it."""
+    if not food or food.get("stock") is None:
         return None
-    return round(stock / daily, 1)
+    daily = sum(daily_portion(p.get("meals") or []) for p in pets if p.get("food_id") == food["id"])
+    return round(food["stock"] / daily, 1) if daily > 0 else None
 
 
 def weight_trend(weights: list[dict], today: date, days: int = 30) -> float | None:
@@ -221,7 +221,6 @@ def enrich_pet(pet: dict, today: date, due_soon_days: int, now: datetime | None 
         **pet,
         "weight_trend": weight_trend(pet.get("weights") or [], today),
         "weight_status": weight_status(pet),
-        "food_days_left": food_days_left(pet),
         "next_meal": meals["next_meal"].isoformat() if meals["next_meal"] else None,
         "meal_missed": meals["missed"],
         "care": care,
@@ -357,8 +356,7 @@ PET_SCHEMA = vol.Schema(
         vol.Optional("meal_grace_min", default=DEFAULT_MEAL_GRACE_MIN): vol.All(
             vol.Coerce(int), vol.Range(min=5, max=720)
         ),
-        vol.Optional("food_stock", default=None): vol.Any(None, "", vol.All(vol.Coerce(float), vol.Range(min=0, max=100000))),
-        vol.Optional("food_unit", default="g"): _text(20),
+        vol.Optional("food_id", default=None): vol.Any(None, "", str),
         vol.Optional("weight_min", default=None): vol.Any(None, "", _amount),
         vol.Optional("weight_max", default=None): vol.Any(None, "", _amount),
         vol.Optional("vet_id", default=None): vol.Any(None, "", str),
@@ -381,7 +379,8 @@ PET_SCHEMA = vol.Schema(
 def clean_pet(pet: dict) -> dict:
     """Validate a pet and turn blank optional numbers into None."""
     pet = PET_SCHEMA(pet)
-    for key in ("food_stock", "weight_min", "weight_max"):
+    pet["food_id"] = pet["food_id"] or None
+    for key in ("weight_min", "weight_max"):
         if pet[key] == "":
             pet[key] = None
     for meal in pet["meals"]:
@@ -391,6 +390,18 @@ def clean_pet(pet: dict) -> dict:
         raise vol.Invalid("weight goal minimum is above the maximum")
     return pet
 
+
+FOOD_SCHEMA = vol.Schema(
+    {
+        vol.Optional("id"): OPT_ID,
+        vol.Required("name"): _text(60, required=True),
+        vol.Optional("stock", default=None): vol.Any(
+            None, vol.All(vol.Coerce(float), vol.Range(min=0, max=1000000))
+        ),
+        vol.Optional("unit", default="g"): _text(20),
+    },
+    extra=vol.REMOVE_EXTRA,
+)
 
 VET_SCHEMA = vol.Schema(
     {

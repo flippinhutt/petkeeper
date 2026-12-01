@@ -15,7 +15,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
-from .models import BUILTIN_SPECIES, default_care, enrich_pet
+from .models import BUILTIN_SPECIES, default_care, enrich_pet, food_days_left
 from .store import PetData, loaded_data
 
 MAX_PHOTO_BYTES = 2 * 1024 * 1024
@@ -23,7 +23,10 @@ MAX_PHOTO_BYTES = 2 * 1024 * 1024
 
 @callback
 def async_register_websocket(hass: HomeAssistant) -> None:
-    for command in (ws_subscribe, ws_save, ws_delete, ws_photo_upload, ws_vet_save, ws_vet_delete):
+    for command in (
+        ws_subscribe, ws_save, ws_delete, ws_photo_upload,
+        ws_vet_save, ws_vet_delete, ws_food_save, ws_food_delete,
+    ):
         websocket_api.async_register_command(hass, command)
 
 
@@ -56,6 +59,7 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
         pets = []
         for pet in data.pets:
             enriched = enrich_pet(pet, now.date(), data.due_soon_days, now)
+            enriched["food_days_left"] = food_days_left(data.food(pet.get("food_id") or ""), data.pets)
             enriched["photo_entity"] = registry.async_get_entity_id(
                 "image", DOMAIN, f"{pet['id']}_photo"
             )
@@ -67,6 +71,7 @@ def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConnection
                     "pets": pets,
                     "species": BUILTIN_SPECIES + data.custom_species,
                     "vets": data.vets,
+                    "foods": data.foods,
                     "default_care": {s: default_care(s) for s in ("Dog", "Cat", "Other")},
                 },
             )
@@ -207,6 +212,42 @@ async def ws_vet_delete(hass: HomeAssistant, connection: websocket_api.ActiveCon
         return
     if not data.delete_vet(msg["vet_id"]):
         connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown vet")
+        return
+    await data.async_save()
+    connection.send_result(msg["id"])
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "petkeeper/food/save", vol.Required("food"): dict}
+)
+@websocket_api.async_response
+async def ws_food_save(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Add or update a shared food."""
+    if (data := _data(hass, connection, msg)) is None:
+        return
+    try:
+        food = data.upsert_food(msg["food"])
+    except vol.Invalid as err:
+        connection.send_error(
+            msg["id"], websocket_api.ERR_INVALID_FORMAT, humanize_error(msg["food"], err)
+        )
+        return
+    await data.async_save()
+    connection.send_result(msg["id"], {"id": food["id"]})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): "petkeeper/food/delete", vol.Required("food_id"): str}
+)
+@websocket_api.async_response
+async def ws_food_delete(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict) -> None:
+    """Delete a shared food and unlink it from pets."""
+    if (data := _data(hass, connection, msg)) is None:
+        return
+    if not data.delete_food(msg["food_id"]):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Unknown food")
         return
     await data.async_save()
     connection.send_result(msg["id"])

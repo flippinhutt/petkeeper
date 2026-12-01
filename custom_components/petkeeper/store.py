@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
-from .models import BUILTIN_SPECIES, VET_SCHEMA, clean_pet, new_id
+from .models import BUILTIN_SPECIES, FOOD_SCHEMA, VET_SCHEMA, clean_pet, new_id
 
 SERVER_FIELDS = ("photo", "photo_updated", "last_fed", "last_fed_by")
 
@@ -25,6 +25,7 @@ class PetData:
         self.pets: list[dict] = []
         self.custom_species: list[str] = []
         self.vets: list[dict] = []
+        self.foods: list[dict] = []
         self.photo_dir = Path(hass.config.path(DOMAIN, "photos"))
         self._store: Store[dict] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._listeners: list[Callable[[], None]] = []
@@ -34,10 +35,17 @@ class PetData:
         self.pets = stored.get("pets", [])
         self.custom_species = stored.get("custom_species", [])
         self.vets = stored.get("vets", [])
+        self.foods = stored.get("foods", [])
+        self._migrate_pet_food()
 
     async def async_save(self) -> None:
         await self._store.async_save(
-            {"pets": self.pets, "custom_species": self.custom_species, "vets": self.vets}
+            {
+                "pets": self.pets,
+                "custom_species": self.custom_species,
+                "vets": self.vets,
+                "foods": self.foods,
+            }
         )
         self.notify()
 
@@ -85,6 +93,8 @@ class PetData:
             for item in pet[key]:
                 if item.get("id") not in old_ids:
                     item["id"] = new_id()
+        if pet["food_id"] and self.food(pet["food_id"]) is None:
+            raise vol.Invalid("unknown food id")
         if pet["vet_id"] and self.vet(pet["vet_id"]) is None:
             raise vol.Invalid("unknown vet id")
         pet["vet_id"] = pet["vet_id"] or None
@@ -126,6 +136,49 @@ class PetData:
         for pet in self.pets:
             if pet.get("vet_id") == vet_id:
                 pet["vet_id"] = None
+        return True
+
+    def _migrate_pet_food(self) -> None:
+        """v0.4 kept food stock per pet; move each into a shared food (saved on next save)."""
+        for pet in self.pets:
+            if "food_stock" not in pet:
+                continue
+            stock, unit = pet.pop("food_stock"), pet.pop("food_unit", "g") or "g"
+            if stock is not None and not pet.get("food_id"):
+                food = {"id": new_id(), "name": f"{pet['name']} food", "stock": stock, "unit": unit}
+                self.foods.append(food)
+                pet["food_id"] = food["id"]
+
+    def food(self, food_id: str) -> dict | None:
+        return next((f for f in self.foods if f["id"] == food_id), None)
+
+    def find_food(self, ref: str) -> dict | None:
+        """Food by id or case-insensitive name."""
+        ref = ref.strip()
+        return self.food(ref) or next(
+            (f for f in self.foods if f["name"].casefold() == ref.casefold()), None
+        )
+
+    def upsert_food(self, raw: dict) -> dict:
+        """Validate and add or replace a shared food (in memory; call async_save after)."""
+        food = FOOD_SCHEMA(raw)
+        if food.get("id"):
+            if (old := self.food(food["id"])) is None:
+                raise vol.Invalid("unknown food id")
+            self.foods[self.foods.index(old)] = food
+        else:
+            food["id"] = new_id()
+            self.foods.append(food)
+        return food
+
+    def delete_food(self, food_id: str) -> bool:
+        """Remove a food and unlink it from pets (in memory)."""
+        if (food := self.food(food_id)) is None:
+            return False
+        self.foods.remove(food)
+        for pet in self.pets:
+            if pet.get("food_id") == food_id:
+                pet["food_id"] = None
         return True
 
     def photo_path(self, pet: dict) -> Path | None:

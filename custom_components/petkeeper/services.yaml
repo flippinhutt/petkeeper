@@ -60,8 +60,11 @@ log_weight:
 add_food:
   fields:
     pet:
-      required: true
       example: Thor
+      selector:
+        text:
+    food:
+      example: Kibble
       selector:
         text:
     amount:

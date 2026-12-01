@@ -191,9 +191,12 @@ def test_nearest_meal_and_food():
     assert m.nearest_meal(meals, NOW)["time"] == "07:00"
     assert m.nearest_meal(meals, NOW.replace(hour=23, minute=50))["time"] == "18:00"
     assert m.nearest_meal([{"time": "00:30"}, {"time": "12:00"}], NOW.replace(hour=23, minute=50))["time"] == "00:30"
-    assert m.food_days_left({"meals": meals, "food_stock": 1000}) == 4.0
-    assert m.food_days_left({"meals": meals, "food_stock": None}) is None
-    assert m.food_days_left({"meals": [{"time": "07:00"}], "food_stock": 500}) is None
+    food = {"id": "f", "stock": 1000}
+    pets = [{"food_id": "f", "meals": meals}, {"food_id": "f", "meals": meals}, {"food_id": "x", "meals": meals}]
+    assert m.food_days_left(food, pets) == 2.0  # two pets share it
+    assert m.food_days_left({**food, "stock": None}, pets) is None
+    assert m.food_days_left(food, [{"food_id": "f", "meals": [{"time": "07:00"}]}]) is None
+    assert m.food_days_left(None, pets) is None
 
 
 def test_weight_trend_and_status():
@@ -211,9 +214,9 @@ def test_weight_trend_and_status():
 
 
 def test_clean_pet_numbers():
-    out = m.clean_pet({"name": "Rex", "species": "Dog", "food_stock": "", "weight_min": "4.5",
+    out = m.clean_pet({"name": "Rex", "species": "Dog", "food_id": "", "weight_min": "4.5",
                        "meals": [{"time": "07:00", "portion": ""}]})
-    assert out["food_stock"] is None and out["weight_min"] == 4.5 and out["meals"][0]["portion"] is None
-    assert out["meal_grace_min"] == 60 and out["food_unit"] == "g"
+    assert out["food_id"] is None and out["weight_min"] == 4.5 and out["meals"][0]["portion"] is None
+    assert out["meal_grace_min"] == 60
     with pytest.raises(vol.Invalid):
         m.clean_pet({"name": "Rex", "species": "Dog", "weight_min": 10, "weight_max": 5})
